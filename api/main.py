@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import time
-from collections import defaultdict, deque
+from collections import deque
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -49,14 +50,27 @@ accounts.init()
 app.include_router(accounts.router)
 
 # --- simple per-IP rate limit (judges share links; protect the API key) ---
-WINDOW_S, MAX_REQ = 600, 60
-_hits: dict[str, deque] = defaultdict(deque)
+WINDOW_S, MAX_REQ, MAX_TRACKED_IPS = 600, 60, 4096
+_hits: dict[str, deque] = {}
+
+
+def _prune_hits(now: float) -> None:
+    stale = [k for k, q in _hits.items() if not q or now - q[-1] > WINDOW_S]
+    for k in stale:
+        del _hits[k]
+    if len(_hits) > MAX_TRACKED_IPS:
+        for k in sorted(_hits, key=lambda ip: _hits[ip][-1])[: len(_hits) - MAX_TRACKED_IPS]:
+            del _hits[k]
 
 
 def _rate_limit(req: Request) -> None:
     ip = accounts.client_ip(req)
-    q = _hits[ip]
     now = time.time()
+    if len(_hits) >= MAX_TRACKED_IPS:
+        _prune_hits(now)
+    q = _hits.get(ip)
+    if q is None:
+        q = _hits[ip] = deque()
     while q and now - q[0] > WINDOW_S:
         q.popleft()
     if len(q) >= MAX_REQ:
@@ -114,29 +128,43 @@ def snapshot_info() -> dict:
     }
 
 
+def llm_info() -> dict:
+    """Public summary of the configured LLM provider (never exposes keys), used by the privacy notice."""
+    base = (os.environ.get("LLM_BASE_URL") or "https://open.bigmodel.cn/api/paas/v4/").lower()
+    model = os.environ.get("LLM_MODEL", "glm-4.5-air")
+    fallback = os.environ.get("LLM_FALLBACK_MODEL", "").strip() or None
+    if "openrouter" in base:
+        provider_en, provider_zh = "OpenRouter", "OpenRouter"
+    elif "bigmodel" in base or "zhipu" in base:
+        provider_en, provider_zh = "Zhipu GLM", "智谱 GLM"
+    elif "deepseek" in base:
+        provider_en, provider_zh = "DeepSeek", "DeepSeek"
+    elif "openai.com" in base:
+        provider_en, provider_zh = "OpenAI", "OpenAI"
+    else:
+        provider_en, provider_zh = "the configured AI provider", "所配置的 AI 模型服务商"
+    return {
+        "configured": bool(os.environ.get("LLM_API_KEY")),
+        "provider": provider_en,
+        "provider_zh": provider_zh,
+        "model": model,
+        "fallback_model": fallback,
+    }
+
+
 @app.get("/api/health")
 def health():
-    return {"ok": True, "rates": len(data.rates()), **snapshot_info()}
+    return {"ok": True, "rates": len(data.rates()), **snapshot_info(), "llm": llm_info()}
 
 
 @app.post("/api/calc")
 def calc(body: CalcIn):
-    try:
-        return engine.landed_cost(engine.Inputs(**body.model_dump(exclude_none=True)))
-    except data.MissingRate as e:
-        raise HTTPException(422, {"status": "abstain", "error": str(e)})
-    except engine.EngineError as e:
-        raise HTTPException(422, {"status": "error", "error": str(e)})
+    return _engine_call(engine.landed_cost, engine.Inputs(**body.model_dump(exclude_none=True)))
 
 
 @app.post("/api/sweep")
 def sweep(body: CalcIn):
-    try:
-        return engine.sweep(engine.Inputs(**body.model_dump(exclude_none=True)))
-    except data.MissingRate as e:
-        raise HTTPException(422, {"status": "abstain", "error": str(e)})
-    except engine.EngineError as e:
-        raise HTTPException(422, {"status": "error", "error": str(e)})
+    return _engine_call(engine.sweep, engine.Inputs(**body.model_dump(exclude_none=True)))
 
 
 class PriceIn(CalcIn):

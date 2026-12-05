@@ -44,7 +44,7 @@ def ref_price(x: Inputs, hs_rate=0.0) -> float:
     G = (x.cogs_cny + freight) / fx
     G += 3.0 * x.item_categories if eu else (x.cogs_cny / fx) * hs_rate
     d = 1 / (1 + vat) - fee - x.target_margin / (1 + vat)
-    return (G * (1 + r) + fixed) / d if d > 0 else math.inf
+    return (G / (1 - r) + fixed) / d if d > 0 else math.inf
 
 
 def run(**kw):
@@ -65,7 +65,8 @@ def test_eu_grid_matches_reference(market):
         x = Inputs(market=market, cogs_cny=cogs, weight_kg=kg, target_margin=margin, item_categories=cats,
                    platform=plat, fee_category="electronics", return_rate=ret, paths=100)
         want = ref_price(x)
-        if want > 150:  # above the flat regime with no HS code: the engine must refuse, not guess
+        vat = data.rate("vat_standard", market).value
+        if want / (1 + vat) > 150:  # above the flat regime intrinsic ceiling: the engine must refuse, not guess
             with pytest.raises(data.MissingRate):
                 engine.landed_cost(x)
             continue

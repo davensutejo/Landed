@@ -1,13 +1,14 @@
 {
-  "name": "medici-atelier",
+  "name": "landed",
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Medici — AI-native atelier where creative teams commission, compose, review and ship work.",
+  "description": "到岸 Landed — cross-border landed-cost, compliance, and localization agent.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test tests/js/*.test.mjs"
   },
   "dependencies": {
     "@chenglou/pretext": "^0.0.4",

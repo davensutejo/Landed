@@ -4,7 +4,7 @@
 > **赛道分类 / Competition Track:** 第二届全国人工智能应用创新大赛 · 出海赛道 (The 2nd National AI Application Innovation Competition — Global Expansion Track)  
 > **Core Value Proposition:** Sourced landed-cost calculation, risk-buffered pricing, compliance pre-checks, and localized listing drafts for cross-border e-commerce sellers shipping from China to the EU (and, indicatively, the US).
 >
-> **Scope today:** EU prices for parcels below €150 in all 27 member states. US prices are an indicative lower bound only. Orders above €150 and markets outside the EU and US get an explanation, not a price. See [Coverage & Scope](#-coverage--scope).
+> **Scope today:** EU prices for parcels with VAT-excluded intrinsic value ≤ €150 in all 27 member states. US prices are an indicative lower bound only (customs value approximated on factory COGS; post-de-minimis entry/brokerage fees excluded unless entered). Orders above €150 intrinsic value and markets outside the EU and US get an explanation, not a price. See [Coverage & Scope](#-coverage--scope).
 
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Vite](https://img.shields.io/badge/Frontend-Vite-646CFF?style=flat-square&logo=vite&logoColor=white)](https://vitejs.dev/)
@@ -60,7 +60,7 @@ flowchart TD
     end
 
     subgraph DeterministicCore ["⚙️ Deterministic Calculation & Rules Core"]
-        Engine["Tariff & Cost Waterfall Engine (landed/engine.py)\n• EU 27 VAT Rates & €3 Flat Duty Regime (≤ €150)\n• US Section 301 China Tariffs (12.5%)\n• 5,000-Path Monte Carlo Simulation (FX ~ N, Returns ~ Beta)"]:::engine
+        Engine["Tariff & Cost Waterfall Engine (landed/engine.py)\n• EU 27 VAT Rates & €3 Flat Duty Regime (≤ €150 excl. VAT)\n• US Section 301 China Tariffs (12.5%)\n• 5,000-Path Monte Carlo (FX ~ LogNormal, Returns ~ Beta, 1/(1-r) drag)"]:::engine
         HSEntropy["HS Code Disambiguation (landed/hs.py)\n• Min-Expected Entropy Question Selection"]:::engine
         ECBSync["Live FX (landed/fx.py)\n• ECB Reference Rates, refreshed daily & 60-Day Volatility"]:::engine
         ComplianceRules["Compliance Knowledge Base (data/compliance.json)\n• GPSR, PPWR Packaging, WEEE, UN 3481 Batteries"]:::engine
@@ -243,7 +243,7 @@ Landed is built as an auditable pricing and compliance copilot: the model talks,
 ### 2. Sourced FX & Empirical Volatility
 - **ECB reference rates (`landed/fx.py`):** the server pulls the official EUR/CNY and USD/CNY (cross) rates from the European Central Bank at startup and once a day, and prices with them. Each rate keeps its ECB date as its snapshot date, and the workspace header shows it. A fetch is used only if it is newer than the rate in use and within 15% of the shipped snapshot. If the ECB cannot be reached, the shipped snapshot in `data/rates.csv` stays in use. `LANDED_LIVE_FX=0` turns this off, and `scripts/refresh_fx.py` moves the shipped snapshot itself.
 - **Empirical volatility:** standard deviation of 42-trading-day (≈60 calendar days) log changes in EUR/CNY over two years of ECB history.
-- **Monte Carlo:** a seeded 5,000-path simulation (NumPy + SciPy) with Gaussian FX and Beta-distributed returns gives a **95% margin-at-risk floor price**. It is a simulated estimate under those assumptions, not a guarantee.
+- **Monte Carlo:** a seeded 5,000-path simulation (NumPy + SciPy) with lognormal FX (matching log-return volatility) and Beta-distributed returns gives a **95% margin-at-risk floor price**. Returned orders scale unrecoverable shipped costs (goods, outbound fulfilment, and ads) by `1 / (1 - r)` per kept sale. It is a simulated estimate under those assumptions, not a guarantee.
 
 ### 3. Latency & Fallbacks
 - **Latency:** about 2–8 s per turn on `glm-4.5-air` with thinking disabled. On OpenRouter, eval cases averaged about 9 s (DeepSeek V4.1 Flash) and 12 s (Nemotron). The arithmetic itself is negligible next to the model call.
@@ -303,7 +303,8 @@ Landed vs. the same model (`glm-4.5-air`) without tools, 36 cases, one run each:
 - **Pricing (26 German cases):** Landed **26/26** within ±1% of the rule-correct price, baseline **0/26** (McNemar p = 3.0 × 10⁻⁸). The rule-correct price comes from Landed's own sourced rules. The eval checks that the seller gets that price, while the unit tests check the rules themselves.
 - **What the baseline cost:** it under-priced every case, by **€11.57/unit** on average, and 19 of 26 of its prices would sell at a loss. The main reason is that it does not know the July 2026 €3 duty rule (mentioned in 0 of 26 answers).
 - **Not guessing (10 cases):** in the paired GLM cases, Landed asked or declined in **8/8** and the baseline in 5/8. That difference is not statistically significant at this n. DeepSeek V4.1 Flash with Landed scored 10/10.
-- **Not yet tested:** a baseline given the same rules in its prompt, and a frontier model without tools. See the caveats in `eval/RESULTS.md`.
+- **Stronger baselines (20 Nov 2026, DeepSeek V4.1 Flash):** Giving the same no-tool model the sourced rule sheet closed most of the gap (`18/26`, `p = 0.039`), and adding the closed-form formula reached `21/26` vs Landed's `25/26` (`p = 0.22`, **not statistically significant** at n = 26; Landed's 1 miss was a dropped FX override that was then fixed in code, bringing Landed to `26/26`). See the full breakdown and caveats in [`eval/RESULTS.md`](eval/RESULTS.md).
+- **Not yet tested:** a frontier model without tools, and re-running the eval suite after the `1 / (1 - r)` return-cost & intrinsic-value €150 engine upgrade.
 
 ---
 
@@ -311,9 +312,9 @@ Landed vs. the same model (`glm-4.5-air`) without tools, 36 cases, one run each:
 
 | | Status |
 |---|---|
-| **EU, all 27 countries, parcel below €150** | **Priced.** Each country's standard VAT rate (all 27 match the European Commission's table, `verified`) plus the €3 flat duty per kind of item. The headline eval is Germany; the wide backtest covers all 27. |
-| **EU, parcel above €150** | **Not priced.** Conventional duty depends on the exact code and is not loaded for every line, so the agent explains the threshold and abstains. |
-| **United States** | **Indicative lower bound only.** A likely HS line is assumed from the product wording (base duty from the USITC schedule) and the verified 12.5% China Section 301 duty is added. The older Section 301 list duty (7.5% or 25%) is not loaded because sources disagree, so US prices are labelled as a floor. |
+| **EU, all 27 countries, intrinsic value ≤ €150 (excl. VAT)** | **Priced.** Each country's standard VAT rate (all 27 match the European Commission's table, `verified`) plus the €3 flat duty per kind of item. The headline eval is Germany; the wide backtest covers all 27. |
+| **EU, intrinsic value > €150 (excl. VAT)** | **Not priced.** Conventional duty depends on the exact code and is not loaded for every line, so the agent explains the threshold and abstains. |
+| **United States** | **Indicative lower bound only.** A likely HS line is assumed from the product wording (base duty from the USITC schedule) and the verified 12.5% China Section 301 duty is added. Older Section 301 list duties (7.5% or 25%) are not loaded, duty is approximated on factory COGS/FX (direct B2C CBP entries are typically valued on retail transaction price), and post-de-minimis entry/brokerage fees are excluded unless entered under fulfilment fee. |
 | **Other markets** | **Not supported.** The agent says so instead of guessing. |
 | **Compliance** | PPWR packaging registration (per country), GPSR, WEEE, food contact and lithium battery (UN 3481) flags. These are pre-checks, not legal advice. |
 | **Platform fees** | Sourced commissions for major marketplaces, mostly `secondary` (third-party summaries). An unknown platform gets a flagged 15% placeholder, and a fee the seller types always wins. |

@@ -81,7 +81,7 @@ def ref_profit_margin(x: Inputs, market: str, price: float) -> tuple[float, floa
     else:
         G = (x.cogs_cny + t["freight"]) / t["fx"] + (x.cogs_cny / t["fx"]) * t["duty_rate"]
     net = price / (1 + t["vat"])
-    profit = net - (t["fee"] * price + t["fixed"]) - G * (1 + t["r"])
+    profit = net - (t["fee"] * price + t["fixed"]) - G / (1 - t["r"])
     return profit, profit / net
 
 
@@ -91,7 +91,7 @@ def ref_max_cogs(x: Inputs, market: str, price: float, margin: float) -> float |
     d = 1 / (1 + t["vat"]) - t["fee"] - margin / (1 + t["vat"])
     if d <= 0:
         return None
-    G = (price * d - t["fixed"]) / (1 + t["r"])
+    G = (price * d - t["fixed"]) * (1 - t["r"])
     if t["eu"]:
         cogs = (G - t["duty_per_unit"]) * t["fx"] - t["freight"]
     else:
@@ -238,16 +238,17 @@ def test_compare_eu_invariants(list_price, platform):
     lp = out["list_price"]
     for r in rows:
         q = replace(x, market=r["market"])
+        vat = data.rate("vat_standard", r["market"]).value
         # target price in each country equals landed_cost there
         tp = engine.landed_cost(q)["waterfall"]["price"]
-        assert r["target_price"] == (round(tp, 2) if tp <= 150 else None)
-        if lp <= 150:
+        assert r["target_price"] == (round(tp, 2) if tp / (1 + vat) <= 150 else None)
+        if lp / (1 + vat) <= 150:
             chk = pc(q, lp)
             assert r["profit_at_list"] == pytest.approx(chk["profit_per_unit"], abs=0.011), r["market"]
             assert r["margin_at_list"] == pytest.approx(chk["margin_pct"], abs=0.0006), r["market"]
         else:
             assert r["profit_at_list"] is None and r["margin_at_list"] is None
-        assert r["vat"] == pytest.approx(data.rate("vat_standard", r["market"]).value)
+        assert r["vat"] == pytest.approx(vat)
 
 
 def test_compare_eu_default_list_price_is_target_price_in_market():
@@ -257,9 +258,13 @@ def test_compare_eu_default_list_price_is_target_price_in_market():
 
 
 def test_compare_eu_above_150_all_profits_none():
-    out = engine.compare_eu(Inputs(market="DE", cogs_cny=38, weight_kg=0.6, paths=20), 150.01)
+    # At gross EUR 200, even Hungary (27% VAT -> EUR 157.48 excl. VAT) exceeds the EUR 150 intrinsic ceiling.
+    out = engine.compare_eu(Inputs(market="DE", cogs_cny=38, weight_kg=0.6, paths=20), 200.0)
     assert len(out["rows"]) == 27
     assert all(r["profit_at_list"] is None and r["margin_at_list"] is None for r in out["rows"])
+    # At gross EUR 180, HU (27% -> 141.73 <= 150) is priced while LU (17% -> 153.85 > 150) is None.
+    mixed = {r["market"]: r for r in engine.compare_eu(Inputs(market="DE", cogs_cny=38, weight_kg=0.6, paths=20), 180.0)["rows"]}
+    assert mixed["HU"]["profit_at_list"] is not None and mixed["LU"]["profit_at_list"] is None
 
 
 @pytest.mark.parametrize("platform", ["allegro", "kaufland", "bol"])
@@ -285,9 +290,10 @@ def test_compare_eu_rejects_us_and_bad_prices():
 
 def test_eu_price_above_150_raises_missing_rate():
     x = Inputs(market="DE", cogs_cny=38, weight_kg=0.6, paths=20)
+    # In DE (19% VAT), intrinsic ceiling is EUR 150 * 1.19 = EUR 178.50 gross.
     with pytest.raises(data.MissingRate):
-        pc(x, 150.01)
-    assert pc(x, 150.0)["list_price"] == 150.0
+        pc(x, 178.51)
+    assert pc(x, 178.50)["list_price"] == 178.50
 
 
 @pytest.mark.parametrize("bad", [0, 0.0, -1, -0.01, float("nan"), float("inf"), float("-inf"), True, False, "12", None])
@@ -350,7 +356,7 @@ BASE = {"market": "DE", "cogs_cny": 38, "weight_kg": 0.6, "list_price": 20}
     {**BASE, "cogs_cny": 0}, {**BASE, "cogs_cny": -1}, {**BASE, "cogs_cny": 1e308}, {**BASE, "cogs_cny": "x"},
     {**BASE, "cogs_cny": 1e300, "weight_kg": 1e300}, {**BASE, "weight_kg": 0}, {**BASE, "weight_kg": -2},
     {**BASE, "fx": 0}, {**BASE, "fx": -1}, {**BASE, "fx": 1e-300},
-    {**BASE, "fee_rate": 1.0}, {**BASE, "fee_rate": -0.1}, {**BASE, "return_rate": 1.0}, {**BASE, "freight_cny_per_kg": -3},
+    {**BASE, "fee_rate": 1.0}, {**BASE, "fee_rate": -0.1}, {**BASE, "return_rate": 0.0}, {**BASE, "return_rate": 1.0}, {**BASE, "freight_cny_per_kg": -3},
     {**BASE, "target_margin": 0}, {**BASE, "target_margin": 0.99}, {**BASE, "target_margin": 1e308},
     {**BASE, "item_categories": 0}, {**BASE, "item_categories": 51}, {**BASE, "item_categories": 10**30},
     {**BASE, "item_categories": 2.5}, {**BASE, "item_categories": "2"},

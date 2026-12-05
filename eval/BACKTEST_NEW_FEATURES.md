@@ -56,5 +56,5 @@ Mean 5.7 s per case. Scoring is programmatic: the right tool, arguments equal to
 ## Caveats
 
 - Each chat suite was run once. The 60 seller cases were written for this backtest, not collected from real sellers.
-- Saved-product re-pricing is only as fresh as `data/rates.csv`. FX is refreshed manually (`scripts/refresh_fx.py`), so a seller sees "changed" only after a refresh is deployed.
+- Saved-product re-pricing reflects live daily ECB FX refreshes (`landed/fx.py`, unless `LANDED_LIVE_FX=0`), while statutory rates (VAT, duties, platform fees) remain as fresh as `data/rates.csv` / `data/platforms.json`.
 - Price check uses the same placeholders as the main price (freight ¥45/kg, generic return rate, 15% fee when no platform is chosen) unless the seller enters their own.

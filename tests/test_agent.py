@@ -36,15 +36,15 @@ def test_tool_loop_and_guardrail(monkeypatch):
         NS(content="", tool_calls=[_call(2, "landed_cost", {
             "market": "DE", "hs_code": "8509.40", "cogs_cny": 38, "weight_kg": 0.6,
             "target_margin": 0.25, "item_categories": 2})]),
-        NS(content="Charge €33.12. Competitors charge €49.99.", tool_calls=None),
+        NS(content="Charge €33.33. Competitors charge €49.99.", tool_calls=None),
         # guardrail rewrite pass still keeps the invented figure -> flagged to the UI
-        NS(content="Charge €33.12. Competitors charge about €49.99.", tool_calls=None),
+        NS(content="Charge €33.33. Competitors charge about €49.99.", tool_calls=None),
     ]
     events, fake = run_with(monkeypatch, script, [{"role": "user", "content": "blender ¥38 0.6kg DE 25%"}])
     types = [e["type"] for e in events]
     # the model priced without compliance_flags, so the code ran it (the blender's food-contact rule included)
     assert types == ["tool_call", "tool_result", "tool_call", "tool_result", "tool_call", "tool_result", "answer", "guardrail", "done"]
-    assert events[3]["result"]["waterfall"]["price"] == 33.12
+    assert events[3]["result"]["waterfall"]["price"] == 33.33
     assert events[4]["name"] == "compliance_flags" and events[4]["auto"] is True
     assert events[4]["args"] == {"market": "DE", "food_contact": True, "electrical": True, "item_categories": 2}
     assert "food_contact_eu" in {f["id"] for f in events[5]["result"]["flags"]}
@@ -95,21 +95,33 @@ def test_reply_language_follows_latest_message(monkeypatch):
 
 def test_input_guard_requires_seller_stated_market_and_margin():
     g = agent.input_guard
-    assert g({"market": "DE", "target_margin": 0.25, "cogs_cny": 38}, ["blender, Germany, 25% margin, cost 38 CNY"]) is None
-    assert g({"market": "DE", "target_margin": 0.25, "cogs_cny": 38}, ["我想卖到德国", "成本38元", "目标毛利率: 25%"]) is None
-    r = g({"market": "DE", "target_margin": 0.25, "cogs_cny": 55}, ["Hand blender, ¥55, 0.9 kg. What should I charge?"])
+    assert g({"market": "DE", "target_margin": 0.25, "cogs_cny": 38, "weight_kg": 0.6}, ["blender, Germany, 25% margin, cost 38 CNY, 0.6kg"]) is None
+    assert g({"market": "DE", "target_margin": 0.25, "cogs_cny": 38, "weight_kg": 0.6}, ["我想卖到德国", "成本38元，0.6公斤", "目标毛利率: 25%"]) is None
+    r = g({"market": "DE", "target_margin": 0.25, "cogs_cny": 55, "weight_kg": 0.9}, ["Hand blender, ¥55, 0.9 kg. What should I charge?"])
     assert r["status"] == "needs_input" and set(r["missing"]) == {"market", "target_margin"}
-    assert g({"market": "DE", "target_margin": 0.25, "cogs_cny": 55}, ["price in Brazil for 25% margin?"])["status"] == "out_of_scope"
-    assert g({"market": "US", "target_margin": 0.25, "cogs_cny": 38}, ["tell us the price in germany at 25%, cost 38 yuan"])["missing"] == ["market"]
+    assert g({"market": "DE", "target_margin": 0.25, "cogs_cny": 55, "weight_kg": 0.9}, ["price in Brazil for 25% margin, 0.9kg?"])["status"] == "out_of_scope"
+    assert g({"market": "US", "target_margin": 0.25, "cogs_cny": 38, "weight_kg": 0.6}, ["tell us the price in germany at 25%, cost 38 yuan, 0.6kg"])["missing"] == ["market"]
 
 
 def test_input_guard_rejects_a_cost_the_seller_never_gave():
     # m03: "0.6 kg" was passed as a cost of 0.6 CNY
     g = agent.input_guard
     text = ["Portable blender, HS 8509.40 confirmed, 0.6 kg, Germany, 25% margin. What price?"]
-    assert g({"market": "DE", "target_margin": 0.25, "cogs_cny": 0.6}, text)["missing"] == ["cogs_cny"]
+    assert g({"market": "DE", "target_margin": 0.25, "cogs_cny": 0.6, "weight_kg": 0.6}, text)["missing"] == ["cogs_cny"]
     # a cost is stated, but the call uses a different number
-    assert g({"market": "DE", "target_margin": 0.25, "cogs_cny": 12}, ["cost 38 CNY, Germany, 25%"])["missing"] == ["cogs_cny"]
+    assert g({"market": "DE", "target_margin": 0.25, "cogs_cny": 12, "weight_kg": 0.6}, ["cost 38 CNY, 0.6kg, Germany, 25%"])["missing"] == ["cogs_cny"]
+
+
+def test_input_guard_requires_and_checks_weight():
+    g = agent.input_guard
+    # missing weight is blocked instead of letting the LLM invent one
+    assert g({"market": "DE", "target_margin": 0.25, "cogs_cny": 38, "weight_kg": 0.5}, ["Blender ¥38 Germany 25%"])["missing"] == ["weight_kg"]
+    # invented weight that disagrees with stated weight is blocked
+    assert g({"market": "DE", "target_margin": 0.25, "cogs_cny": 38, "weight_kg": 5.0}, ["Blender ¥38 0.6kg Germany 25%"])["missing"] == ["weight_kg"]
+    # unit conversions (grams, oz, lb) are accepted
+    assert g({"market": "DE", "target_margin": 0.25, "cogs_cny": 6, "weight_kg": 0.05}, ["Phone case ¥6 50g Germany 25%"]) is None
+    assert g({"market": "DE", "target_margin": 0.25, "cogs_cny": 20, "weight_kg": 0.227}, ["T-shirt ¥20 8oz Germany 25%"]) is None
+    assert g({"market": "DE", "target_margin": 0.25, "cogs_cny": 60, "weight_kg": 0.907}, ["Backpack ¥60 2 lb Germany 25%"]) is None
 
 
 def test_guard_blocks_assumed_market_in_loop(monkeypatch):
@@ -354,16 +366,43 @@ def test_guardrail_checks_vat_and_duty_against_what_is_sourced_as_vat_and_duty()
     for wrong in ("VAT 20% applies.", "Duty is €5 per item.", "MwSt. 20 %", "Zoll: 5,00 €", "关税为5欧元。", "增值税20%"):
         assert guardrail.check(wrong, [res], seller), wrong
     for right in (
-        "Target price €26.37 incl. 19% VAT and a €3 flat duty.",
-        "German VAT is 19 % (€4.21). Duty: €3.00 per tariff category below €150.",
-        "MwSt. 19 %, Zoll 3,00 €, Zielpreis 26,37 €.",
-        "增值税19%，关税3欧元，售价€26.37。",
-        "€26.37 including VAT; at +30% freight the margin drops to 19.7%.",
+        "Target price €26.54 incl. 19% VAT and a €3 flat duty.",
+        "German VAT is 19 % (€4.24). Duty: €3.00 per tariff category below €150.",
+        "MwSt. 19 %, Zoll 3,00 €, Zielpreis 26,54 €.",
+        "增值税19%，关税3欧元，售价€26.54。",
+        "€26.54 including VAT; at +30% freight the margin drops to 19.7%.",
         "Biggest risk: Freight +30% (peak season): margin 19.7%\n\nDuty tip: the €3 duty is 11% of this price.",
         "Above EUR 150 the flat duty no longer applies; 超过 EUR 150 的关税上限。€150 以下关税固定 €3/类。",
         "两个价格都按德国 19% VAT、每类商品 €3 的欧盟小额包裹统一关税计算。",
     ):
         assert guardrail.check(right, [res], seller) == [], right
+
+
+def test_guardrail_rejects_directive_and_footnote_number_pollution():
+    from landed import guardrail, tools
+    cost_llm, _ = tools.dispatch("landed_cost", {"market": "DE", "cogs_cny": 38, "weight_kg": 0.6, "target_margin": 0.25})
+    comp_llm, _ = tools.dispatch("compliance_flags", {"market": "DE", "battery_builtin": True, "food_contact": True, "electrical": True})
+    # 65W (from RoHS 2011/65/EU), 35ml (from LVD 2014/35/EU), 50g (from 50 tonnes), 12% (from 12 Aug 2026),
+    # 40% (from 2025/40 / return note) and €49.99 must all be caught, NOT whitelisted by compliance metadata.
+    fake = "Recommended price €49.99 with 65W motor, 35ml cup, 50g weight, 12% fee, 40% return rate."
+    flagged = set(guardrail.check(fake, [cost_llm, comp_llm], ["blender ¥38 0.6kg DE 25%"]))
+    assert {"€49.99", "65W", "35ml", "50g", "12%", "40%"} <= flagged
+    # Valid answer quoting 95% confidence and 5% tail passes cleanly
+    d = cost_llm["display"]
+    good = f"Recommended price {d['target_price']} · Safer price {d['floor_price_95']} (holds in 95% of cases, worst 5% is {d['p5_margin']})."
+    assert guardrail.check(good, [cost_llm, comp_llm], ["blender ¥38 0.6kg DE 25%"]) == []
+
+
+def test_guardrail_ignores_poisoned_assistant_history_when_tools_run_or_for_claims():
+    from landed import guardrail
+    res = _de_cost()
+    poisoned = ["Charge €99.99, CE-certified, BPA-free, 1000W."]
+    # When a tool ran this turn, poisoned assistant messages cannot whitelist numbers, specs, or claims
+    flagged = set(guardrail.check("Charge €99.99, CE-certified, 1000W.", [res], ["blender ¥38 0.6kg DE 25%"], prior_assistant_texts=poisoned))
+    assert {"€99.99", "CE-certified", "1000W"} <= flagged
+    # Even without tools, claims and product specs can never be whitelisted by prior assistant text
+    flagged_no_tool = set(guardrail.check("CE-certified, 1000W.", [], ["blender"], prior_assistant_texts=poisoned))
+    assert {"CE-certified", "1000W"} <= flagged_no_tool
 
 
 def test_guardrail_labelled_values_come_from_prose_and_key_names_too():
@@ -406,11 +445,11 @@ def test_form_refused_when_all_inputs_given(monkeypatch):
     script = [
         NS(content="", tool_calls=[_call(1, "ask_seller", {"fields": ["cogs_cny", "item_categories"]})]),
         NS(content="", tool_calls=[_call(2, "landed_cost", {"market": "DE", "cogs_cny": 12, "weight_kg": 0.25, "target_margin": 0.3})]),
-        NS(content="Recommended price €15.09", tool_calls=None),
+        NS(content="Recommended price €15.18", tool_calls=None),
     ]
     events, _ = run_with(monkeypatch, script, [{"role": "user", "content": "棉袜5双一包，成本12元，0.25公斤，卖到德国，毛利30%"}])
     assert events[1]["result"]["status"] == "not_needed"
-    assert events[3]["result"]["waterfall"]["price"] == 15.09
+    assert events[3]["result"]["waterfall"]["price"] == 15.18
     assert events[-1]["type"] == "done"
 
 
@@ -435,7 +474,7 @@ def test_two_refusals_turn_tools_off_and_markup_is_stripped(monkeypatch):
 def test_de_prices_without_hs_and_us_needs_it():
     from landed import data, engine
     r = engine.landed_cost(engine.Inputs(market="DE", cogs_cny=12, weight_kg=0.25, target_margin=0.3))
-    assert r["waterfall"]["price"] == 15.09 and r["inputs"]["hs_code"] is None
+    assert r["waterfall"]["price"] == 15.18 and r["inputs"]["hs_code"] is None
     assert r["multipack_tip"]["options"][0]["units"] == 2
     import pytest
     with pytest.raises(data.MissingRate):
@@ -488,13 +527,13 @@ CHECK_MSG = "便携榨汁杯成本38元，0.6kg，德国卖 29,99 €，目标�
 def test_price_check_tool_runs_and_quoted_figures_pass_the_guardrail(monkeypatch):
     script = [
         NS(content="", tool_calls=[_call(1, "price_check", CHECK_ARGS)]),
-        NS(content="按 €29.99 卖每件赚 €8.04（31.9%），高于 25% 目标。要保住 25% 毛利，单件成本最多 ¥49.99，"
-                   "保本最多 ¥93.44；你的成本 ¥38.00。达到 25% 的售价是 €26.37。", tool_calls=None),
+        NS(content="按 €29.99 卖每件赚 €7.96（31.6%），高于 25% 目标。要保住 25% 毛利，单件成本最多 ¥49.35，"
+                   "保本最多 ¥92.53；你的成本 ¥38.00。达到 25% 的售价是 €26.54。", tool_calls=None),
     ]
     events, _ = run_with(monkeypatch, script, [{"role": "user", "content": CHECK_MSG}])
     res = events[1]["result"]
     assert events[1]["name"] == "price_check" and res["list_price"] == 29.99
-    assert res["max_cogs_for_target"] == 49.99
+    assert res["max_cogs_for_target"] == 49.35
     # no guardrail warning; the checklist for the workspace was run in code
     assert [e["type"] for e in events] == ["tool_call", "tool_result", "tool_call", "tool_result", "answer", "done"]
     assert events[2]["name"] == "compliance_flags" and events[2].get("auto")
@@ -505,8 +544,8 @@ def test_price_check_display_block_is_what_the_model_sees(monkeypatch):
     _, fake = run_with(monkeypatch, script, [{"role": "user", "content": CHECK_MSG}])
     tool_msg = next(m for m in fake.seen[-1]["messages"] if m["role"] == "tool")
     d = json.loads(tool_msg["content"])["display"]
-    assert d["max_unit_cost_for_target"] == "¥49.99" and d["verdict"] == "meets_target"
-    assert d["profit_per_unit"] == "€8.04" and d["target_price"] == "€26.37"
+    assert d["max_unit_cost_for_target"] == "¥49.35" and d["verdict"] == "meets_target"
+    assert d["profit_per_unit"] == "€7.96" and d["target_price"] == "€26.54"
 
 
 def test_price_check_refuses_an_invented_price(monkeypatch):
@@ -597,12 +636,12 @@ def test_h05_the_dropped_fx_is_put_back(monkeypatch):
               "written off (their COGS, freight and duty are lost); FX 8.25 CNY per EUR. Margin = profit ÷ revenue excluding VAT.")
     script = [
         NS(content="", tool_calls=[_call(1, "landed_cost", {"market": "DE", "cogs_cny": 45, "weight_kg": 0.8, "target_margin": 0.25})]),
-        NS(content="Target price €28.83", tool_calls=None),
+        NS(content="Target price €29.01", tool_calls=None),
     ]
     events, _ = run_with(monkeypatch, script, [{"role": "user", "content": prompt}])
     call = events[0]["args"]
     assert (call["fx"], call["fee_rate"], call["freight_cny_per_kg"], call["return_rate"]) == (8.25, 0.15, 45, 0.08)
-    assert events[1]["result"]["waterfall"]["price"] == 28.83
+    assert events[1]["result"]["waterfall"]["price"] == 29.01
 
 
 def test_a_model_value_that_contradicts_the_seller_is_replaced(monkeypatch):
@@ -613,3 +652,24 @@ def test_a_model_value_that_contradicts_the_seller_is_replaced(monkeypatch):
     ]
     events, _ = run_with(monkeypatch, script, [{"role": "user", "content": "Blender ¥38, 0.6 kg, Germany, 25% margin, FX 8 CNY per EUR"}])
     assert events[0]["args"]["fx"] == 8
+
+
+def test_multiturn_product_switch_does_not_leak_overrides_or_platform(monkeypatch):
+    from landed import product_facts
+    hist = [
+        {"role": "user", "content": "Portable blender on Amazon, ¥38, 0.6kg, Germany, 25% margin, ads 10%"},
+        {"role": "assistant", "content": "Recommended price €32.00"},
+        {"role": "user", "content": "Now price my phone case on TikTok, ¥6, 0.05kg, Germany, 25% margin"},
+    ]
+    script = [
+        NS(content="", tool_calls=[_call(1, "landed_cost", {"market": "DE", "cogs_cny": 6, "weight_kg": 0.05, "target_margin": 0.25})]),
+        NS(content="ok", tool_calls=None),
+    ]
+    events, _ = run_with(monkeypatch, script, hist)
+    call_args = events[0]["args"]
+    assert call_args.get("platform") == "tiktok"
+    assert "ad_rate" not in call_args
+    # Same-product follow-up still inherits overrides and allows updating them
+    same_prod = ["Blender on Amazon ¥38 0.6kg DE 25% ads 10%", "What if ads are 15% in France?"]
+    assert agent.stated_overrides(same_prod, "FR") == {"ad_rate": 0.15}
+    assert agent.platform_in(product_facts.current_product(same_prod)) == "amazon"

@@ -95,7 +95,7 @@ const T = {
     usRange: (a, b) => `如果这条税号还要加旧 301 清单税：7.5% 时约 ${a}，25% 时约 ${b}。具体是否适用，请让报关行确认。`,
     usAssumed: (c) => `HS 编码 ${c} 是按产品描述假设的、卖家未确认，请让报关行核对；不同税号的关税可能不同。`,
     usBaseUnknown: '这个产品的基础关税尚未载入，目前只计入 12.5% 对华 301 附加税，实际税会更高。',
-    warnUS: '美国价格是最低价：这条税号对应的旧 301 清单税（7.5% 或 25%）尚未载入。已计入 12.5% 对华 301 附加税。',
+    warnUS: '美国价格是参考底价：这条税号对应的旧 301 清单税（7.5% 或 25%）尚未载入；关税按出厂成本估算（直邮 B2C 美国海关通常按零售成交价估税），且未含小额免税取消后的每票报关/清关手续费（可填入配送/履约费）。',
     warnUSKnown: '美国价格已含 12.5% 对华 301 附加税（CBP 公告）和 25% 清单税；该税号是否在清单上、两者是否叠加，来源为二手资料，请与报关行确认。',
     warnAbove: '售价超过 €150，€3 统一关税不适用，已改按该编码的常规关税计算。',
     breakdownTitle: '售价构成',
@@ -130,7 +130,7 @@ const T = {
     checkYours: (c, ok) => (ok ? `你现在的成本 ${c} 在范围内。` : `你现在的成本 ${c} 超出了，按这个价达不到目标毛利。`),
     checkNoTarget: (m) => `按这个售价，任何进货成本都达不到 ${m} 毛利`,
     checkNone: '这个售价连运费、关税和平台佣金都覆盖不了，任何进货价都会亏钱。',
-    checkAbove: '售价超过 €150，€3 统一关税不适用，到岸不计算这个价格。',
+    checkAbove: '不含增值税的货值超过 €150，€3 统一关税不适用，到岸不计算这个价格。',
     checkBad: '请输入一个正数售价。',
     checkUS: '美国：这条税号的部分关税尚未载入，实际利润会比这里低，最高进货价也会更低。',
     euTitle: '同一商品，欧盟 27 国对比',
@@ -174,7 +174,7 @@ const T = {
     disclaimer: '定价决策辅助工具，不是持牌报关服务。标为「占位值」的数据请换成你自己的数字；「待核实」是第三方资料，请对照官方来源。',
     watchTag: '你关心的',
     abstainT: '这个价格我不能给',
-    abstainAbove: (p, code) => `算出来的售价约 €${p}，超过 €150，不适用 €3 统一关税；要按具体编码的常规关税计算，而${code ? ` ${code} 的` : '这个产品的编码和'}税率不在已核实的数据里。请先确认 HS 编码并咨询报关行。`,
+    abstainAbove: (p, code) => `不含增值税的货值约 €${p}，超过 €150 的欧盟统一关税上限；要按具体编码的常规关税计算，而${code ? ` ${code} 的` : '这个产品的编码和'}税率不在已核实的数据里。请先确认 HS 编码并咨询报关行。`,
     abstainUSnoHS: '美国关税按具体编码计算，需要先确认 HS 编码。',
     hsTitles: {
       '8509.40': '内置电机的家用电动器具：食品研磨机、搅拌机、果汁榨汁器',
@@ -264,7 +264,7 @@ const T = {
     usRange: (a, b) => `If an older Section 301 list duty applies on top: about ${a} at 7.5%, or ${b} at 25%. Whether it applies depends on the exact line; confirm with a customs broker.`,
     usAssumed: (c) => `HS ${c} was assumed from your product description, not confirmed. A different line can carry a different duty: have a customs broker check it.`,
     usBaseUnknown: 'The base duty for this product is not loaded, so only the 12.5% China Section 301 duty is included. The real duty will be higher.',
-    warnUS: 'The US price is a floor: the older Section 301 list duty (7.5% or 25%) for this HTS line is not loaded. The 12.5% China Section 301 duty is included.',
+    warnUS: 'The US price is a floor: older Section 301 list duty (7.5% or 25%) is not loaded, duty is estimated on factory COGS (CBP typically values direct B2C entries on retail price), and post-de-minimis customs entry / brokerage fees are excluded unless entered as fulfilment fee.',
     warnUSKnown: 'The US price includes the 12.5% China Section 301 duty (CBP notice) and a 25% list duty. That this line is on the list and that the two stack comes from secondary sources: confirm with a customs broker.',
     warnAbove: 'The price is above €150, so the €3 flat duty does not apply; the conventional duty for this code is used instead.',
     breakdownTitle: 'Where the price goes',
@@ -299,7 +299,7 @@ const T = {
     checkYours: (c, ok) => (ok ? `Your cost of ${c} fits.` : `Your cost of ${c} is above that, so this price misses your margin.`),
     checkNoTarget: (m) => `At this price no unit cost reaches a ${m} margin`,
     checkNone: 'This price does not even cover freight, duty and the platform fee: you lose money at any unit cost.',
-    checkAbove: 'Above €150 the €3 flat duty does not apply, so Landed does not price this.',
+    checkAbove: 'The VAT-excluded value is above €150, so the €3 flat duty does not apply and Landed does not price this.',
     checkBad: 'Enter a positive price.',
     checkUS: 'US: part of this line’s duty is not loaded, so the real profit and the most you can pay are lower than shown.',
     euTitle: 'Same product, all 27 EU countries',
@@ -374,7 +374,7 @@ const FLAG_TEXT = {
     zh: ['玩具安全合规', '须按欧盟玩具安全规则做符合性评估，加贴 CE 标志，准备技术文件和欧盟符合性声明（现行为指令 2009/48/EC，2030 年 8 月 1 日起由法规 (EU) 2025/2509 取代）。请按你玩具的年龄段和材料确认具体步骤。'],
     en: ['Toy safety']
   },
-  us_china_tariffs: { zh: ['对华加征关税', '2026-07-24 起对华加征 12.5% 的 301 附加税（CBP 公告），价格已计入；另有 7.5%/25% 的旧清单税，按税号而定，请核实。'], en: ['China-origin additional tariffs'] }
+  us_china_tariffs: { zh: ['对华加征关税与清关费', '2026-07-24 起对华加征 12.5% 的 301 附加税（CBP 公告），价格已计入；另有 7.5%/25% 的旧清单税待核实。美国取消小额免税后，承运商还会收每票报关/清关手续费，且海关通常按零售成交价而非工厂成本估税。'], en: ['China-origin tariffs & customs entry'] }
 };
 
 const EXAMPLE = {
@@ -699,7 +699,7 @@ function renderHS(r) {
 
 // ------------------------------------------------------------------ abstain / notice
 function localizeAbstain(text) {
-  const above = /about EUR (\d+), above the EUR 150/.exec(text || '');
+  const above = /about EUR (\d+)(?: \(gross EUR \d+\))?, above the EUR 150/.exec(text || '');
   if (above && t('abstainAbove')) {
     const code = /for (\d{4}\.\d{2})/.exec(text);
     return t('abstainAbove')(above[1], code ? code[1] : null);
@@ -744,7 +744,7 @@ function renderPrice(res) {
   $('price-sub').textContent = us ? t(lowBound ? 'priceSubUSLow' : 'priceSubUS') : t('priceSubDE')(vatRow ? `${+(vatRow.value * 100).toFixed(1)}%` : '');
   $('price-stats').innerHTML = [
     ['', t('profit'), money(marginStep ? marginStep.value : 0, cur), t('margin')(pct(wf.margin_pct))],
-    ['', t('safer'), money(mc.floor_price_95, cur), t('saferNote')],
+    ['', t('safer'), mc.floor_price_95 != null ? money(mc.floor_price_95, cur) : '—', t('saferNote')],
     [mc.p_loss > 0.01 ? 'stat--bad' : '', t('loss'), mc.p_loss < 0.0005 ? '< 0.1%' : pct(mc.p_loss), t('lossNote')]
   ]
     .map(([c, l, v, s]) => `<div class="stat ${c}"><dt>${esc(l)}</dt><dd>${esc(v)}<small>${esc(s)}</small></dd></div>`)
@@ -1082,7 +1082,7 @@ const checkCall = () => {
   if (!price) return Promise.resolve(null);
   return postJSON('/api/price-check', { ...payload(), list_price: price }).then(
     (r) => r,
-    (e) => ({ error: price > 150 && isEU(state.inputs.market) ? t('checkAbove') : typeof e.message === 'string' && !/object/i.test(e.message) ? localizeAbstain(e.message) : t('checkBad') })
+    (e) => ({ error: /above the EUR 150/i.test(e.message || '') ? t('checkAbove') : typeof e.message === 'string' && !/object/i.test(e.message) ? localizeAbstain(e.message) : t('checkBad') })
   );
 };
 
@@ -1168,7 +1168,7 @@ $('eu-more').addEventListener('click', () => {
 const euCall = () => {
   if (!isEU(state.inputs.market)) return Promise.resolve(null);
   const body = { ...payload() };
-  if (state.checkPrice && state.checkPrice <= 150) body.list_price = state.checkPrice;
+  if (state.checkPrice) body.list_price = state.checkPrice;
   return postJSON('/api/compare-eu', body).then((r) => r, () => null);
 };
 
@@ -1189,7 +1189,7 @@ function renderEU() {
     return;
   }
   sec.hidden = false;
-  const mine = !!(state.checkPrice && state.checkPrice <= 150);
+  const mine = !!state.checkPrice;
   $('eu-hint').textContent = t('euHint')(money(c.list_price, 'EUR'), mine);
   const dash = t('euDash');
   const [h1, h2, h3, h4, h5] = t('euTh');

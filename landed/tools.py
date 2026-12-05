@@ -210,7 +210,7 @@ def _compact_cost(res: dict) -> dict:
     out["display"] = {
         "price_label": "Lower-bound price (older Section 301 list duty not loaded)" if lower_bound else ("Target price (US duty to confirm)" if out["inputs"]["market"] == "US" else "Target price"),
         "target_price": f"{cur}{out['waterfall']['price']:.2f}",
-        "floor_price_95": f"{cur}{mc['floor_price_95']:.2f}",
+        "floor_price_95": f"{cur}{mc['floor_price_95']:.2f}" if mc.get("floor_price_95") is not None else None,
         "p5_margin": pc(mc["p5_margin"]),
         "p50_margin": pc(mc["p50_margin"]),
         "p_below_target": pc(mc["p_below_target"]),
@@ -263,6 +263,11 @@ def _compact_cost(res: dict) -> dict:
             "the real price is higher by that line's base duty. Ask a customs broker for the HTS line." if base_unknown else
             (f"Assumed HS {assumed['label'].split()[3]} from the product description, base duty {assumed['value'] * 100:g}% "
              "(USITC, verified); confirm the code with a customs broker." if assumed else None)
+        ),
+        "us_valuation_note": (
+            "US duty is estimated on factory COGS/FX (CBP typically values direct B2C entries on retail transaction price), "
+            "and post-de-minimis customs entry / carrier brokerage fees per parcel are not included unless entered as fulfilment_fee."
+            if out["inputs"]["market"] == "US" else None
         ),
         "instruction": "Quote figures exactly as written in this display block. Use price_label as the headline label.",
     }

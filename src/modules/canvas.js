@@ -5,42 +5,42 @@ import { isZh, L, onLang } from '../i18n.js';
 
 // The audit trail: every tool call, source and flag behind one answer.
 const CARDS_EN = [
-  { type: 'chat', title: 'SELLER: "500ml portable blender + spare Tritan cup, ¥38, 0.6 kg. EU price for 25% margin?"', x: -720, y: -420, depth: 1.0 },
-  { type: 'note', title: 'ASK: Is the motor self-contained? Is the battery built in, and what is its Wh rating?', x: -340, y: -460, depth: 1.15 },
-  { type: 'gold', title: 'hs_disambiguate → 8509.40 (food mixer, self-contained motor) · confirmed by seller', x: 80, y: -380, depth: 0.9 },
+  { type: 'chat', title: 'SELLER: "500ml portable blender + spare Tritan cup, ¥38, 0.6 kg. Germany price for 25% margin?"', x: -720, y: -420, depth: 1.0 },
+  { type: 'note', title: 'RULE: Below €150 (excl. VAT) EU duty is flat €3 per kind of item — no HS quiz needed before pricing', x: -340, y: -460, depth: 1.15 },
+  { type: 'gold', title: 'classify_hs → 8509.40 (when needed for US duty or customs declaration) · confirmed by seller', x: 80, y: -380, depth: 0.9 },
   { type: 'specimen', title: 'WCO GRI 3(b) · goods put up in sets for retail sale', x: 520, y: -440, depth: 1.05 },
-  { type: 'art', title: 'Fig. Waterfall · COGS → freight → €3 duty → fee → VAT', x: 920, y: -360, depth: 0.85, seed: 3 },
+  { type: 'art', title: 'Fig. Waterfall · COGS → freight → €3 duty → returns 1/(1−r) → fee → VAT', x: 920, y: -360, depth: 0.85, seed: 3 },
   { type: 'gold', title: 'SOURCE: EU €3 per item tariff category · ec.europa.eu · 2026-11-08', x: -820, y: 20, depth: 1.1 },
-  { type: 'art', title: 'Fig. 5,000-path margin distribution · P5 marked', x: -380, y: 60, depth: 0.95, seed: 4 },
-  { type: 'chat', title: 'cost_engine(price, categories=2) → deterministic · no LLM', x: 60, y: 40, depth: 1.2 },
-  { type: 'art', title: 'Fig. Stress table · CNY +5% · returns 15% · freight +30%', x: 480, y: 80, depth: 1.0, seed: 5 },
-  { type: 'note', title: 'FLAG: UN 3481 · IATA PI 967 · Li-ion packed in equipment', x: 900, y: 60, depth: 1.12 },
-  { type: 'art', title: 'Fig. Localized listing · de-DE', x: -700, y: 460, depth: 0.88, seed: 6 },
-  { type: 'specimen', title: 'GUARDRAIL: no source_url → abstain, never invent a rate', x: -260, y: 500, depth: 1.04 },
-  { type: 'art', title: 'Fig. HS top-3 with legal reasoning', x: 180, y: 460, depth: 0.92, seed: 7 },
-  { type: 'gold', title: 'SOURCE: DE VAT 19% · IOSS · snapshot 2026-11-08', x: 600, y: 520, depth: 1.18 },
-  { type: 'note', title: 'FLAG: food-contact material: EU Reg. 1935/2004 declaration needed', x: 980, y: 440, depth: 0.96 },
-  { type: 'chat', title: 'listing_localize(lang="de") → copy only · numbers injected from engine', x: -40, y: -180, depth: 1.08 }
+  { type: 'art', title: 'Fig. 5,000-path margin distribution · LogNormal FX · Beta returns · P5 marked', x: -380, y: 60, depth: 0.95, seed: 4 },
+  { type: 'chat', title: 'landed_cost(market="DE", item_categories=2) → deterministic · no LLM', x: 60, y: 40, depth: 1.2 },
+  { type: 'art', title: 'Fig. Stress table · CNY +5% · returns +10 pp · freight +30%', x: 480, y: 80, depth: 1.0, seed: 5 },
+  { type: 'note', title: 'FLAG: UN 3481 · IATA PI 967 · Li-ion packed in equipment (read in code by product_facts)', x: 900, y: 60, depth: 1.12 },
+  { type: 'art', title: 'Fig. Localized listing · de-DE · facts only + placeholders', x: -700, y: 460, depth: 0.88, seed: 6 },
+  { type: 'specimen', title: 'GUARDRAIL: check numbers, specs & cert claims against tool outputs + seller text', x: -260, y: 500, depth: 1.04 },
+  { type: 'art', title: 'Fig. compare_eu · all 27 EU VAT rates ranked by profit per unit', x: 180, y: 460, depth: 0.92, seed: 7 },
+  { type: 'gold', title: 'SOURCE: DE VAT 19% · IOSS · ECB daily reference FX', x: 600, y: 520, depth: 1.18 },
+  { type: 'note', title: 'FLAG: food-contact material · EU Reg. 1935/2004 declaration needed', x: 980, y: 440, depth: 0.96 },
+  { type: 'chat', title: 'compliance_flags(market="DE") → auto-run on every price · source URL per rule', x: -40, y: -180, depth: 1.08 }
 ];
 
 // Same cards, same positions: only the words change. Tool and rule names stay as written in the code.
 const TITLES_ZH = [
-  '卖家：“500ml 便携榨汁杯 + Tritan 备用杯，成本 ¥38，0.6 kg，卖欧盟要 25% 毛利，定价多少？”',
-  '追问：电机是内置的吗？电池是内置的吗？容量多少 Wh？',
-  'hs_disambiguate → 8509.40（食品搅拌机，电机内置）· 卖家已确认',
+  '卖家：“500ml 便携榨汁杯 + Tritan 备用杯，成本 ¥38，0.6 kg，卖德国要 25% 毛利，定价多少？”',
+  '规则：€150（不含增值税）以下欧盟统一关税按商品种类每类 €3 — 定价前无需追问 HS 编码',
+  'classify_hs → 8509.40（美国计税或报关需要时调用）· 卖家确认',
   'WCO 归类总规则 3(b) · 零售成套货品',
-  '图　售价构成 · 货值 → 运费 → €3 关税 → 佣金 → 增值税',
+  '图　售价构成 · 货值 → 运费 → €3 关税 → 退货 1/(1−r) → 佣金 → 增值税',
   '来源：欧盟每类商品 €3 关税 · ec.europa.eu · 2026-11-08',
-  '图　5,000 次模拟的毛利分布 · 标出 P5',
-  'cost_engine(price, categories=2) → 确定性计算 · 不经过 AI',
-  '图　压力测试 · 人民币升值 5% · 退货 15% · 运费上涨 30%',
-  '合规提示：UN 3481 · IATA PI 967 · 设备内装锂电池',
-  '图　本地化商品页 · 德语',
-  '护栏：没有 source_url 就不给数字，绝不编造税率',
-  '图　HS 前三候选及法律依据',
-  '来源：德国增值税 19% · IOSS · 快照 2026-11-08',
+  '图　5,000 次模拟毛利分布 · 对数正态汇率 · Beta 退货 · 标出 P5',
+  'landed_cost(market="DE", item_categories=2) → 确定性计算 · 不经过 AI',
+  '图　压力测试 · 人民币升值 5% · 退货上升 · 运费上涨 30%',
+  '合规提示：UN 3481 · IATA PI 967 · 设备内装锂电池（由代码 product_facts 提取）',
+  '图　本地化商品页 · 德语 · 仅写已确认事实 + 缺失参数留空位',
+  '护栏：逐项核对数字、规格与认证声明，未命中数据源则自动重写',
+  '图　compare_eu · 欧盟 27 国增值税与单件利润排序',
+  '来源：德国增值税 19% · IOSS · 欧洲央行每日参考汇率',
   '合规提示：食品接触材料，需按欧盟 1935/2004 号法规出具声明',
-  'listing_localize(lang="de") → 只写文案 · 数字由引擎填入'
+  'compliance_flags(market="DE") → 每次定价自动运行 · 每条附法规出处'
 ];
 const CARDS_DATA = CARDS_EN;
 const cardTitle = (i) => (isZh() ? TITLES_ZH[i] : CARDS_EN[i].title);

@@ -70,10 +70,7 @@ def _retry(fn, *a):
 def margin_at(truth_inputs: dict, price: float) -> float:
     """Margin the seller would actually earn at `price`, under the true rules."""
     p = engine.build_params(engine.Inputs(**truth_inputs))
-    r = p.ret_alpha / (p.ret_alpha + p.ret_beta)
-    net = price / (1 + p.vat)
-    G = engine._goods_cost(p, p.fx_mean)
-    return (net - p.fee * price - G * (1 + r)) / net
+    return engine._profit_at(p, price)[1]
 
 
 def run_landed(prompt: str) -> tuple[str, list]:

@@ -98,12 +98,12 @@
         "US"
       ],
       "when": {},
-      "flag": "China-origin goods pay an extra 12.5% Section 301 duty from 24 Jul 2026 (HTS 9903.05.31, CBP notice), included in the US price. The older Section 301 list duties (25% or 7.5%, by exact HTS line) are loaded only for some lines; where missing, the US price is a lower bound.",
+      "flag": "China-origin goods pay an extra 12.5% Section 301 duty from 24 Jul 2026 (HTS 9903.05.31, CBP notice), included in the US price. The older Section 301 list duties (25% or 7.5%, by exact HTS line) are loaded only for some lines; where missing, the US price is a lower bound. With duty-free de minimis suspended, carriers also charge customs entry / brokerage fees per parcel, and CBP typically values direct B2C shipments on retail transaction price rather than factory COGS.",
       "severity": "warning",
       "status": "verified",
       "source_url": "https://content.govdelivery.com/accounts/USDHSCBP/bulletins/421d887",
-      "plain": "Chinese-made goods pay an extra 12.5% US tariff (already in your price). An older list tariff of 7.5% or 25% may also apply, depending on the exact product.",
-      "plain_zh": "中国产的商品要多交 12.5% 美国附加关税（已计入价格）。根据具体产品，还可能叠加较早的 7.5% 或 25% 清单关税。"
+      "plain": "Chinese-made goods pay an extra 12.5% US tariff (already in your price), and an older list tariff of 7.5% or 25% may also apply. Carriers also add customs entry / brokerage fees now that US duty-free de minimis is suspended.",
+      "plain_zh": "中国产的商品要多交 12.5% 美国附加关税（已计入价格），还可能叠加较早的 7.5% 或 25% 清单关税；美国取消小额免税后，承运商还会收每票报关/清关手续费，且海关通常按零售成交价而非工厂出厂价估税。"
     },
     {
       "id": "gpsr_eu",

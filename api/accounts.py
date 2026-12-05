@@ -39,6 +39,7 @@ def db():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(DB_PATH, timeout=10)
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA busy_timeout = 10000")
     con.execute("PRAGMA foreign_keys = ON")
     try:
         yield con
@@ -49,6 +50,8 @@ def db():
 
 def init() -> None:
     with db() as con:
+        con.execute("PRAGMA journal_mode = WAL")
+        con.execute("PRAGMA synchronous = NORMAL")
         con.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (
@@ -86,10 +89,12 @@ def _token_hash(token: str) -> str:
 
 
 def _start_session(con: sqlite3.Connection, user_id: int, response: Response, request: Request) -> None:
+    now = time.time()
+    con.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
     token = secrets.token_urlsafe(32)
     con.execute(
         "INSERT INTO sessions(token_hash, user_id, expires_at) VALUES (?,?,?)",
-        (_token_hash(token), user_id, time.time() + SESSION_DAYS * 86400),
+        (_token_hash(token), user_id, now + SESSION_DAYS * 86400),
     )
     secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
     response.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax", secure=secure, path="/")
@@ -100,10 +105,9 @@ def current_user(request: Request) -> sqlite3.Row | None:
     if not token:
         return None
     with db() as con:
-        con.execute("DELETE FROM sessions WHERE expires_at < ?", (time.time(),))
         return con.execute(
-            "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
-            (_token_hash(token),),
+            "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?",
+            (_token_hash(token), time.time()),
         ).fetchone()
 
 
@@ -207,6 +211,7 @@ def _validate_product_data(data: dict) -> str:
 
 
 # ------------------------------------------------------------------ guards
+MAX_TRACKED_IPS = 4096
 _attempts: dict[str, list[float]] = {}
 
 
@@ -229,11 +234,23 @@ def client_ip(request: Request) -> str:
     return chain[-hops] if len(chain) >= hops else socket_ip
 
 
+def _prune_attempts(now: float, window: int) -> None:
+    stale = [k for k, ts in _attempts.items() if not ts or now - ts[-1] >= window]
+    for k in stale:
+        del _attempts[k]
+    if len(_attempts) > MAX_TRACKED_IPS:
+        for k in sorted(_attempts, key=lambda ip: _attempts[ip][-1])[: len(_attempts) - MAX_TRACKED_IPS]:
+            del _attempts[k]
+
+
 def _throttle(request: Request, limit: int = 30, window: int = 600) -> None:
     ip = client_ip(request)
     now = time.time()
+    if len(_attempts) >= MAX_TRACKED_IPS:
+        _prune_attempts(now, window)
     hits = [t for t in _attempts.get(ip, []) if now - t < window]
     if len(hits) >= limit:
+        _attempts[ip] = hits
         raise HTTPException(429, "Too many attempts. Please wait a few minutes.")
     hits.append(now)
     _attempts[ip] = hits

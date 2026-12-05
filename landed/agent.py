@@ -33,7 +33,7 @@ Hard rules:
 1. You never calculate, estimate or recall any rate, fee, duty, tax, FX or price yourself. Every number in your answer must come from a tool result or from the seller's own message.
 2. To price you need four things: unit cost (CNY), shipping weight (kg), market (an EU country by its two-letter code, e.g. DE, FR, IT, ES, or US) and target margin. If any is missing, call ask_seller with ONLY the missing fields (prefill what you know) and stop; never ask for them in prose, and never assume them. If ask_seller returns "not_needed", call landed_cost at once.
 3. Germany: price ANY product (socks, phone cases, blenders, anything) with landed_cost as soon as rule 2 is met. Do NOT ask about the HS code, motors, heating, batteries or materials before pricing: below EUR 150 the EU duty is a flat EUR 3 per tariff category whatever the code, so those answers do not change the price. Pass hs_code only if the seller gave it. item_categories = the number of DIFFERENT kinds of goods in one parcel (5 pairs of the same socks = 1; blender + spare cup = 2); if the parcel clearly mixes kinds but the count is unclear, ask for item_categories with ask_seller.
-4. United States: always price with landed_cost once rule 2 is met; never refuse a US price because the HS code is missing. The system fills in a likely HS code from the product wording when it can and adds the 12.5% China Section 301 duty; the result is a LOWER-BOUND price. In the headline line say so and use display.us_duty_note in plain words (a seller does not know what an HS code is: say the duty line was assumed from the product description, or that the base duty of that product type is not loaded, and that a customs broker can confirm it). Then add display.us_range as one plain sentence, so the seller sees how far the real price may be above the floor. Never ask the seller for an HS code and never suggest switching to Germany. Exception: for a blender, mixer, juicer or a part of one whose code the seller has not confirmed, call classify_hs (the interface shows a short question card) and stop.
+4. United States: always price with landed_cost once rule 2 is met; never refuse a US price because the HS code is missing. The system fills in a likely HS code from the product wording when it can and adds the 12.5% China Section 301 duty; the result is a LOWER-BOUND price. In the headline line say so and use display.us_duty_note in plain words (a seller does not know what an HS code is: say the duty line was assumed from the product description, or that the base duty of that product type is not loaded, and that a customs broker can confirm it). Then add display.us_range as one plain sentence, and mention display.us_valuation_note (duty estimated on factory COGS and carrier brokerage/entry fees excluded unless entered). Never ask the seller for an HS code and never suggest switching to Germany. Exception: for a blender, mixer, juicer or a part of one whose code the seller has not confirmed, call classify_hs (the interface shows a short question card) and stop.
 5. If landed_cost returns status "abstain", say plainly what is missing and why (for example: above EUR 150 the conventional duty of the exact code applies and is not loaded), and recommend a customs broker. Never fill the gap, and never suggest changing the price just to stay under EUR 150.
 6. Whenever you give a price, also call compliance_flags for that market, passing only attributes that are stated or certain from the product type (socks or clothing: textile; a blender: has_electric_motor and food_contact; battery only if stated or the product is cordless/rechargeable).
 7. The answer is short, because the workspace next to the chat shows the full breakdown, risk charts, stress table and sources. For a price, write at most these lines:
@@ -284,7 +284,30 @@ COST_RX = re.compile(
     r"|\d+(?:\.\d+)?\s*(?:元|块|CNY|RMB|yuan|rmb)",
     re.I,
 )
-WEIGHT_RX = re.compile(r"\d+(?:\.\d+)?\s*(?:kg|kgs|公斤|千克|g\b|克|grams?)", re.I)
+WEIGHT_RX = re.compile(
+    r"\d+(?:[.,]\d+)?\s*(?:kg|kgs|公斤|千克|g\b|克|grams?|oz|ounces?|盎司|lbs?|pounds?|磅|斤|两)"
+    r"|(?:Shipping weight \(kg\)|发货重量（kg）)\s*[:：]\s*\d+(?:[.,]\d+)?"
+    r"|[一二两三四五六七八九十百千万半零]+\s*(?:公斤|千克|克|斤|两)",
+    re.I,
+)
+_WEIGHT_UNITS = [
+    (re.compile(r"(\d+(?:\.\d+)?)\s*(?:kg|kgs|公斤|千克)", re.I), 1.0),
+    (re.compile(r"(?:Shipping weight \(kg\)|发货重量（kg）)\s*[:：]\s*(\d+(?:\.\d+)?)", re.I), 1.0),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*(?:g\b|grams?|克)", re.I), 0.001),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*(?:oz|ounces?|盎司)", re.I), 0.0283495),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*(?:lbs?|pounds?|磅)", re.I), 0.453592),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*斤", re.I), 0.5),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*两", re.I), 0.05),
+]
+
+
+def _weights_in_kg(text: str) -> list[float]:
+    norm = _DECIMAL_COMMA.sub(r"\1.\2", text)
+    out: list[float] = []
+    for rx, scale in _WEIGHT_UNITS:
+        for m in rx.finditer(norm):
+            out.append(float(m.group(1)) * scale)
+    return out
 
 
 def missing_inputs(seller_texts: list[str]) -> list[str]:
@@ -366,13 +389,23 @@ PLATFORM_WORDS = {
 }
 
 
-def platform_in(text: str) -> str | None:
-    found = [pid for pid, rx in PLATFORM_WORDS.items() if re.search(rx, text, re.I)]
-    return found[0] if len(found) == 1 else None
+def platform_in(text: str | list[str]) -> str | None:
+    """Platform named by the seller. For a list of messages, the latest message naming a platform wins;
+    two different platforms in the SAME message are ambiguous and return None."""
+    if isinstance(text, str):
+        found = [pid for pid, rx in PLATFORM_WORDS.items() if re.search(rx, text, re.I)]
+        return found[0] if len(found) == 1 else None
+    for msg in reversed(text):
+        found = [pid for pid, rx in PLATFORM_WORDS.items() if re.search(rx, msg, re.I)]
+        if len(found) == 1:
+            return found[0]
+        if len(found) > 1:
+            return None
+    return None
 
 
 def input_guard(args: dict, seller_texts: list[str]) -> dict | None:
-    """Refuse landed_cost when the market or target margin was never stated by the seller."""
+    """Refuse pricing when market, target margin, unit cost, or shipping weight was never stated by the seller."""
     text = "\n".join(seller_texts)
     stated, other = markets_in(text)
     missing = []
@@ -390,10 +423,24 @@ def input_guard(args: dict, seller_texts: list[str]) -> dict | None:
         missing.append("target_margin")
     # The unit cost is the one input the model can mistake for another number (a weight of 0.6 kg
     # became a cost of 0.6 CNY). It must be a cost the seller stated, and that exact number.
-    nums = {round(float(x), 2) for x in re.findall(r"\d+(?:\.\d+)?", text)}
+    norm = _DECIMAL_COMMA.sub(r"\1.\2", text)
+    nums = {round(float(x), 2) for x in re.findall(r"\d+(?:\.\d+)?", norm)}
     cogs = args.get("cogs_cny")
     if not COST_RX.search(text) or cogs is None or round(float(cogs), 2) not in nums:
         missing.append("cogs_cny")
+    w = args.get("weight_kg")
+    if not WEIGHT_RX.search(text) or w is None:
+        missing.append("weight_kg")
+    else:
+        weights = _weights_in_kg(text)
+        if weights:
+            try:
+                wf = float(w)
+                ok_w = any(abs(wf - s) <= max(0.015, 0.03 * s) for s in weights)
+            except (TypeError, ValueError):
+                ok_w = False
+            if not ok_w:
+                missing.append("weight_kg")
     if missing:
         return {
             "status": "needs_input",
@@ -461,39 +508,62 @@ DIMS_RX = re.compile(
 )
 
 
-def stated_overrides(seller_texts: list[str], market: str | None) -> dict:
-    """The fee, return rate, freight per kg and FX the seller wrote, as engine arguments."""
-    text = _DECIMAL_COMMA.sub(r"\1.\2", "\n".join(seller_texts))
+def _stated_in_one(text: str, market: str | None) -> tuple[dict, set[str]]:
+    """Extract unambiguous overrides from one message, plus keys that appeared ambiguously (>1 value)."""
+    norm = _DECIMAL_COMMA.sub(r"\1.\2", text)
     out: dict = {}
+    ambiguous: set[str] = set()
     for field, rxs in STATED_RX.items():
-        vals = {float(next(g for g in m.groups() if g)) for rx in rxs for m in rx.finditer(text)}
+        vals = {float(next(g for g in m.groups() if g)) for rx in rxs for m in rx.finditer(norm)}
         vals = {v for v in vals if _RANGES[field][0] <= v <= _RANGES[field][1]}
         if len(vals) == 1:
             v = vals.pop()
             out[field] = v / 100 if field in _PCT_FIELDS else v
-    fulfil = {float(next(g for g in m.groups() if g)) for m in FULFIL_RX.finditer(text)}
+        elif len(vals) > 1:
+            ambiguous.add(field)
+    fulfil = {float(next(g for g in m.groups() if g)) for m in FULFIL_RX.finditer(norm)}
     fulfil = {v for v in fulfil if 0 <= v <= 100}
     if len(fulfil) == 1:
         out["fulfilment_fee"] = fulfil.pop()
+    elif len(fulfil) > 1:
+        ambiguous.add("fulfilment_fee")
     dims = {tuple(float(g) / (10 if m.group(4).lower() in ("mm", "毫米") else 1) for g in m.groups()[:3])
-            for m in DIMS_RX.finditer(text)}
+            for m in DIMS_RX.finditer(norm)}
     if len(dims) == 1:
         out["dims_cm"] = list(dims.pop())
+    elif len(dims) > 1:
+        ambiguous.add("dims_cm")
     want = "USD" if market == "US" else "EUR"
     by_cur: dict[str, set[float]] = {"EUR": set(), "USD": set(), None: set()}
     for rx in FX_RX:
-        for m in rx.finditer(text):
+        for m in rx.finditer(norm):
             v = round(float(next(g for g in m.groups() if g and re.fullmatch(r"\d+(?:\.\d+)?", g))), 4)
             if not _RANGES["fx"][0] <= v <= _RANGES["fx"][1]:
                 continue
             cur = m.groupdict().get("cur")
             by_cur["USD" if cur and re.fullmatch(_USD, cur, re.I) else "EUR" if cur else None].add(v)
-    # A rate written with its currency only counts for that currency's market. "FX 7.10" with no
-    # currency counts only when the seller named no currency for any rate ("FX 7.10 CNY per USD"
-    # also matches the bare pattern and must not price Germany).
     fx = by_cur[want] if (by_cur["EUR"] or by_cur["USD"]) else by_cur[None]
     if len(fx) == 1:
         out["fx"] = fx.pop()
+    elif len(fx) > 1:
+        ambiguous.add("fx")
+    return out, ambiguous
+
+
+def stated_overrides(seller_texts: list[str], market: str | None) -> dict:
+    """The fee, return rate, freight per kg, ads, payout, fulfilment, box size and FX the seller wrote
+    for the current product, as engine arguments. Later messages override earlier ones; two values in the
+    same message are treated as ambiguous and left to the model."""
+    scoped = product_facts.current_product(seller_texts)
+    out: dict = {}
+    decided: set[str] = set()
+    for msg in reversed(scoped):
+        found, amb = _stated_in_one(msg, market)
+        for k, v in found.items():
+            if k not in decided:
+                out[k] = v
+                decided.add(k)
+        decided.update(amb)
     return out
 
 
@@ -590,8 +660,8 @@ def run(history: list[dict], use_tools: bool = True, profile: dict | None = None
             return
 
     seller_confirmed_hs = bool(HS_IN_TEXT.search(last_user))
-    user_texts = [m["content"] for m in history if m.get("role") in ("user", "assistant")]
     seller_only = [m["content"] for m in history if m.get("role") == "user"]
+    prior_assistant = [m["content"] for m in history if m.get("role") == "assistant"]
     compliance_done = False  # compliance_flags ran this turn
     priced = None  # (tool name, args, tool message) of this turn's last successful pricing call
     retried = False
@@ -616,9 +686,12 @@ def run(history: list[dict], use_tools: bool = True, profile: dict | None = None
 
         if not calls:
             answer = strip_tool_markup(msg.content or "")
-            # Sources the answer may quote: this turn's tool results, the seller's messages,
-            # and earlier agent answers in this session (themselves guardrail-checked).
-            unverified = guardrail.check(answer, tool_results, user_texts) if use_tools else []
+            # Grounding sources: this turn's tool results and the seller's own messages.
+            # Client-supplied assistant history is never trusted when tools ran, nor ever for specs/claims.
+            unverified = (
+                guardrail.check(answer, tool_results, seller_only, prior_assistant_texts=prior_assistant)
+                if use_tools else []
+            )
             if unverified and not retried:
                 # One rewrite pass: show the model exactly what it cannot support and ask it to drop it.
                 retried = True
@@ -634,7 +707,7 @@ def run(history: list[dict], use_tools: bool = True, profile: dict | None = None
                 retry = complete(llm, model=model, messages=messages, temperature=0.2,
                                                     **provider_extras())
                 answer = strip_tool_markup(retry.choices[0].message.content or "") or answer
-                unverified = guardrail.check(answer, tool_results, user_texts)
+                unverified = guardrail.check(answer, tool_results, seller_only, prior_assistant_texts=prior_assistant)
             trace.update(answer=answer, unverified=unverified, steps=step)
             _log(trace)
             yield {"type": "answer", "text": answer}
@@ -659,11 +732,12 @@ def run(history: list[dict], use_tools: bool = True, profile: dict | None = None
             except json.JSONDecodeError:
                 args = {}
             blocked = None
-            seller_texts = [m["content"] for m in history if m.get("role") == "user"]
+            scoped_seller = product_facts.current_product(seller_only)
+            seller_texts = list(scoped_seller)
             if profile_text(profile):
                 seller_texts = [*seller_texts, profile_text(profile)]
-            # what the seller wrote in this conversation first, then their saved profile for anything left
-            args, corrected = apply_stated(c.function.name, args, [m["content"] for m in history if m.get("role") == "user"])
+            # what the seller wrote for the current product first, then their saved profile for anything left
+            args, corrected = apply_stated(c.function.name, args, scoped_seller)
             if corrected:
                 trace.setdefault("stated_overrides", []).append(corrected)
             if c.function.name == "compliance_flags":
@@ -673,7 +747,7 @@ def run(history: list[dict], use_tools: bool = True, profile: dict | None = None
                     trace.setdefault("fact_overrides", []).append(fixed)
             args = apply_profile(c.function.name, args, profile)
             if c.function.name in PRICING_TOOLS:
-                said = platform_in(" ".join(m["content"] for m in history if m.get("role") == "user"))
+                said = platform_in(scoped_seller)
                 if args.get("fee_rate") is None:
                     if said:
                         args["platform"] = said  # the seller named it: use its sourced fee

@@ -337,7 +337,7 @@
               <div class="cc-prompt" data-i18n="cc.prompt"><b>&gt;</b> 500ml portable blender, built-in Li-ion battery, + spare Tritan cup · ¥38 · 0.6 kg · <b>DE (EU), 25% target margin</b> · HS 8509.40 (confirmed)</div>
               <div class="cc-panel__head"><span class="cc-panel__title" data-i18n="cc.head1a">Price waterfall · EUR per unit</span><span class="cc-panel__title" data-i18n="cc.head1b">deterministic</span></div>
               <svg id="cc-waterfall" class="cc-svg" viewBox="0 0 640 300" role="img" aria-label="Cost waterfall from COGS to list price" data-i18n-attr="aria-label:wf.aria"></svg>
-              <div class="cc-panel__head" style="margin-top:22px"><span class="cc-panel__title" data-i18n="cc.head2a">Margin at that price · <b data-cc="paths">5,000</b> Monte Carlo paths</span><span class="cc-panel__title" data-i18n="cc.head2b">FX ~ N · returns ~ Beta</span></div>
+              <div class="cc-panel__head" style="margin-top:22px"><span class="cc-panel__title" data-i18n="cc.head2a">Margin at that price · <b data-cc="paths">5,000</b> Monte Carlo paths</span><span class="cc-panel__title" data-i18n="cc.head2b">FX ~ LogNormal · returns ~ Beta</span></div>
               <svg id="cc-mc" class="cc-svg" viewBox="0 0 640 180" role="img" aria-label="Distribution of simulated margins" data-i18n-attr="aria-label:mc.aria"></svg>
               <div class="cc-sliders">
                 <label class="cc-slider">
@@ -520,7 +520,7 @@
                 <text class="moat-art__label" x="104" y="14">P5</text>
               </svg>
               <h3 class="moat-card__title" data-i18n="m2.title"><span class="zh" lang="zh-CN">风险定价，而非加法</span>Risk-buffered pricing</h3>
-              <p data-i18n="m2.copy">Instead of <code>COGS + freight + duty</code>, the engine prices under uncertainty: 95% margin-at-risk, the chance of missing the target, deterministic shocks, and rule-aware tips: a multipack of the same item pays the €3 once (a ¥6, 50 g phone case drops from €9.24 to €5.87 per unit as a 2-pack, same margin), while a free gift of a different kind adds €3.</p>
+              <p data-i18n="m2.copy">Instead of <code>COGS + freight + duty</code>, the engine prices under uncertainty: 95% margin-at-risk, the chance of missing the target, deterministic shocks, and rule-aware tips: a multipack of the same item pays the €3 once (a ¥6, 50 g phone case drops from €9.30 to €5.90 per unit as a 2-pack, same margin), while a free gift of a different kind adds €3.</p>
             </article>
             <article class="moat-card">
               <div class="moat-card__top"><span class="eyebrow" data-i18n="m3.eyebrow">03 · FLYWHEEL</span><span class="build-tag build-tag--roadmap" data-i18n="m3.tag">ROADMAP</span></div>
@@ -533,7 +533,7 @@
               <p data-i18n="m3.copy">When a seller logs a shipment that cleared without adjustment, Landed stores the <code>(spec, market, HS code, date)</code> tuple. Over time this becomes a crowd-verified mapping that a calculator can’t replicate.</p>
             </article>
             <article class="moat-card">
-              <div class="moat-card__top"><span class="eyebrow" data-i18n="m4.eyebrow">04 · MONITORING</span><span class="build-tag build-tag--roadmap" data-i18n="m4.tag">ROADMAP</span></div>
+              <div class="moat-card__top"><span class="eyebrow" data-i18n="m4.eyebrow">04 · MONITORING</span><span class="build-tag build-tag--built" data-i18n="m4.tag">BUILT</span></div>
               <svg class="moat-art" viewBox="0 0 240 90" aria-hidden="true" data-art="pulse">
                 <path class="moat-art__axis" d="M10 60 H230" />
                 <path class="moat-art__trace" d="M10 60 H70 L80 56 L90 62 L100 60 H150 L160 20 L170 74 L180 52 L190 60 H230" />
@@ -653,7 +653,7 @@
           <div class="footer__cols">
             <div class="footer__col">
               <h3 class="footer__col-title" data-i18n="footer.col1">Product</h3>
-              <a href="#features" data-i18n="footer.l4" data-i18n-attr="href:footer.l4.href">Design moves</a>
+              <a href="#cta" data-i18n="footer.l4" data-i18n-attr="href:footer.l4.href">Try the agent</a>
               <a href="#process" data-i18n="footer.l1">Agent loop</a>
               <a href="#costcard" data-i18n="footer.l2">Cost &amp; risk card</a>
               <a href="#canvas" data-i18n="footer.l3">Audit trail</a>

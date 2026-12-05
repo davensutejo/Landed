@@ -130,16 +130,65 @@ def facts_in(text: str) -> dict:
     return out
 
 
+# Non-regulated / general product nouns that mark a fresh product switch in multi-turn chat
+# (so attributes, platform, or overrides from an earlier product do not bleed onto a new SKU).
+_GENERAL_PRODUCTS = [re.compile(p, _I) for p in (
+    r"\bphone cases?\b", r"\bcases?\b", r"\bcandles?\b", r"\byoga mats?\b", r"\bexercise mats?\b",
+    r"\bbackpacks?\b", r"\bbags?\b", r"\bshoes?\b", r"\bsandals?\b", r"\bgloves?\b", r"\bbeanies?\b",
+    r"\bhats?\b", r"\bcaps?\b", r"\bharnesses?\b", r"\bleashes?\b", r"\btripods?\b", r"\bphone holders?\b",
+    r"\bkeychains?\b", r"\bstickers?\b", r"\borgani[sz]ers?\b", r"\bstorage box(?:es)?\b", r"\bbrushes?\b",
+    r"\bhair clips?\b", r"\bclaw clips?\b", r"\bmouse ?pads?\b", r"\bnotebooks?\b", r"\bpens?\b",
+    r"\bumbrellas?\b", r"\bsunglasses\b", r"\bwatches?\b", r"\bnecklaces?\b", r"\brings?\b",
+    r"\bbracelets?\b", r"\bearrings?\b", r"\bpillows?\b", r"\bcushions?\b", r"\bmirrors?\b",
+    r"\bcardigans?\b", r"\blaptops?\b", r"\btablets?\b", r"\bcameras?\b", r"\bkeyboards?\b", r"\bmice\b",
+    r"手机壳", r"蜡烛", r"香薰", r"瑜伽垫", r"背包", r"双肩包", r"托特包", r"帆布包", r"凉鞋", r"鞋",
+    r"手套", r"帽子", r"针织帽", r"胸背带", r"牵引绳", r"三脚架", r"手机支架", r"钥匙扣", r"贴纸",
+    r"收纳盒", r"化妆刷", r"发夹", r"发抓夹", r"鼠标垫", r"雨伞", r"太阳镜", r"抱枕", r"镜子",
+    r"笔记本电脑", r"键盘", r"鼠标",
+)]
+# Bare attribute-only terms (e.g. "rechargeable", "USB", "cotton") should NOT by themselves reset
+# the current product when a seller refines an existing product ("actually it has no built-in battery").
+_ATTR_ONLY_RX = re.compile(
+    r"^(?:(?:actually|wait|sorry|oh|no|it|this|that|mine|also|and|plus|add|instead|change)\b|"
+    r"(?:the\s+(?:product|item|one)|what\s+if|if)\b|"
+    r"其实|对了|不好意思|哦|它|这个|这款|另外|加上|如果|假设|改成|改为|换成)",
+    _I,
+)
+_PRODUCT_ITEM_PATTERNS: list[re.Pattern] = [
+    *_GENERAL_PRODUCTS,
+    *[
+        rx for attr, rxs in POSITIVE.items() for rx in rxs
+        if attr != "battery_builtin" and rx.pattern not in (
+            r"\belectric(?:al)?\b", r"\busb\b", r"\bplug-?in\b", r"\b\d+(?:\.\d+)?\s*w(?:att)?s?\b",
+            r"\b\d+(?:\.\d+)?\s*v(?:olts?)?\b", r"\bmotor", r"\bbluetooth\b",
+            r"电动", r"电器", r"USB", r"LED", r"插电", r"蓝牙", r"电机", r"马达",
+            r"\bcotton\b(?!\s*(?:swabs?|buds?|pads?|candy))", r"\bpolyester\b", r"\blinen\b", r"\bwool(?:len)?\b",
+            r"纯棉", r"全棉", r"棉质", r"涤纶",
+        )
+    ],
+    # Explicit battery-powered product nouns (not bare "rechargeable" / "built-in battery")
+    *[re.compile(p, _I) for p in (
+        r"\bpower ?banks?\b", r"\be-?scooters?\b", r"\belectric (?:scooter|bike|bicycle)s?\b", r"\be-?bikes?\b",
+        r"电动(?:滑板车|自行车|车)", r"\b(?:wireless|bluetooth) (?:earbuds|earphones|headphones)\b", r"\bearbuds?\b",
+        r"充电宝", r"移动电源", r"无线(?:蓝牙)?耳机", r"蓝牙耳机",
+    )],
+]
+
+
 def _describes_product(text: str) -> bool:
     if _FORM_LINE.search(text):
         return False
-    return bool(_COST.search(text)) or any(rx.search(text) for rxs in POSITIVE.values() for rx in rxs)
+    stripped = text.strip()
+    if _ATTR_ONLY_RX.match(stripped):
+        return False
+    return any(rx.search(stripped) for rx in _PRODUCT_ITEM_PATTERNS)
 
 
 def current_product(seller_texts: list[str]) -> list[str]:
-    """The seller's messages about the product being priced now: the latest message that describes a product
-    (a cost or a product word, not a form answer) and everything after it. "What about France?" keeps the
-    earlier product; "cotton socks, ¥12" starts a new one, so a blender asked about before does not carry over."""
+    """The seller's messages about the product being priced now: the latest message that introduces a product
+    (not a form answer and not a refinement like 'what if cost is ¥18?' or 'actually no battery') and
+    everything after it. 'What about France?' keeps the earlier product; 'cotton socks, ¥12' or 'phone case'
+    starts a new one, so an earlier blender's compliance flags, platform or overrides do not carry over."""
     for i in range(len(seller_texts) - 1, -1, -1):
         if _describes_product(seller_texts[i]):
             return seller_texts[i:]
@@ -147,7 +196,7 @@ def current_product(seller_texts: list[str]) -> list[str]:
 
 
 def stated(seller_texts: list[str]) -> dict:
-    """Compliance attributes for the current product, later messages winning ("it has no battery after all")."""
+    """Compliance attributes for the current product, later messages winning ('it has no battery after all')."""
     out: dict = {}
     for text in current_product(seller_texts):
         out.update(facts_in(text))

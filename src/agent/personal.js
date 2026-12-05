@@ -57,7 +57,10 @@ const P = {
     email: '邮箱',
     password: '密码（至少 8 位）',
     consent: '我已阅读并同意下面的隐私说明',
-    privacy: '我们只保存：邮箱、加密后的密码、你填写的设置和保存的产品，用于登录和跨设备同步，不用于广告、不出售。你的对话内容会发送给智谱 GLM 模型来生成回复。你可以随时在账户里删除账号和全部数据。',
+    privacy: (llm) => {
+      const who = llm ? `${llm.provider_zh}${llm.model ? `（${llm.model}）` : ''}` : '服务端所配置的 AI 模型';
+      return `我们只保存：邮箱、加密后的密码、你填写的设置和保存的产品，用于登录和跨设备同步，不用于广告、不出售。你的对话内容会发送给 ${who} 来生成回复。你可以随时在账户里删除账号和全部数据。`;
+    },
     submitLogin: '登录',
     submitRegister: '注册并保存',
     errors: { 401: '邮箱或密码不对', 409: '这个邮箱已经注册，请直接登录', 422: '请检查邮箱格式、密码长度，并勾选同意隐私说明', 429: '尝试次数太多，请几分钟后再试', x: '暂时无法完成，请稍后再试' },
@@ -121,7 +124,10 @@ const P = {
     email: 'Email',
     password: 'Password (8+ characters)',
     consent: 'I have read and agree to the privacy note below',
-    privacy: 'We store only your email, an encrypted password, the setup you enter and the products you save, to sign you in and sync across devices. No ads, no selling. Your chat messages are sent to the Zhipu GLM model to write replies. You can delete your account and all data at any time.',
+    privacy: (llm) => {
+      const who = llm ? `${llm.provider}${llm.model ? ` (${llm.model})` : ''}` : 'the configured AI model provider';
+      return `We store only your email, an encrypted password, the setup you enter and the products you save, to sign you in and sync across devices. No ads, no selling. Your chat messages are sent to ${who} to write replies. You can delete your account and all data at any time.`;
+    },
     submitLogin: 'Sign in',
     submitRegister: 'Register and save',
     errors: { 401: 'Wrong email or password', 409: 'This email is already registered, please sign in', 422: 'Check the email, a password of 8+ characters, and tick the privacy consent', 429: 'Too many attempts, please try again in a few minutes', x: 'Something went wrong, please try again' },
@@ -163,6 +169,7 @@ export function createPersonal(h) {
   const L = () => P[h.getLang()];
   let local = readLocal(); // { profile, skipped }
   let user = null;
+  let llmInfo = null;
   let products = [];
   let reviews = {}; // product id -> /api/products/review row
   let notified = false;
@@ -280,8 +287,12 @@ export function createPersonal(h) {
 
   async function init() {
     try {
-      const me = await fetch('/api/me').then((r) => r.json());
+      const [me, health] = await Promise.all([
+        fetch('/api/me').then((r) => r.json()).catch(() => ({ user: null })),
+        fetch('/api/health').then((r) => r.json()).catch(() => null)
+      ]);
       user = me.user;
+      llmInfo = health?.llm || null;
     } catch {
       user = null;
     }
@@ -523,6 +534,7 @@ export function createPersonal(h) {
     document.querySelectorAll('[data-p]').forEach((el) => {
       const v = L()[el.dataset.p];
       if (typeof v === 'string') el.textContent = v;
+      else if (el.dataset.p === 'privacy' && typeof v === 'function') el.textContent = v(llmInfo);
     });
     $('auth-email')?.setAttribute('placeholder', L().email);
     $('auth-pw')?.setAttribute('placeholder', L().password);

@@ -214,7 +214,7 @@ export function initCostCard() {
     }
 
     out('price').textContent = eur(wf.price);
-    out('floor').textContent = eur(sim.floor95);
+    out('floor').textContent = sim.floor95 != null ? eur(sim.floor95) : '—';
     out('p5').textContent = pct(sim.p5);
     out('pbelow').textContent = pct(sim.pBelowTarget);
     out('ploss').textContent = sim.pLoss < 0.0005 ? '< 0.1%' : pct(sim.pLoss);

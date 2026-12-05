@@ -47,6 +47,9 @@ def test_each_line_is_what_it_says():
     assert steps["ads"] == pytest.approx(0.12 * wf["price"], abs=0.01)
     assert steps["fulfilment"] == pytest.approx(3.2)
     assert steps["payout"] == pytest.approx(0.01 * wf["net_revenue"], abs=0.01)
+    # returns drag = (goods + ads + fulfilment) * r / (1 - r) at 8% default return rate
+    shipped = steps["cogs"] + steps["freight"] + steps["duty"] + steps["ads"] + steps["fulfilment"]
+    assert steps["returns"] == pytest.approx(shipped * (0.08 / 0.92), abs=0.02)
     for k in FULL:
         assert next(p for p in r["provenance"] if p["key"] == k)["status"] == "seller_input"
     assert tools._compact_cost(r)["display"]["not_included"] == []

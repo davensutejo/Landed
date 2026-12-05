@@ -11,4 +11,4 @@ services:
     ports:
       - "80:8000"           # with a domain, put Caddy in front for HTTPS (see DEPLOY.md)
 volumes:
-  landed-db
+  landed-db:

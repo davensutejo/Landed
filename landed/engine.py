@@ -2,16 +2,21 @@
 
 No LLM touches this module. Mirrors src/lib/engine.js (the in-browser card).
 
-Notation (per unit, destination currency):
+Notation (per kept unit, destination currency):
   P  gross list price (VAT-inclusive for EU B2C; excl. sales tax for US)
   N  net revenue = P / (1 + vat)
   G  goods cost  = (COGS + freight) / fx + duty
-  R  returns     = r * G          (returned unit written off)
-  F  platform fee = fee * P
-  profit = N - F - G(1 + r);  margin = profit / N
+  r  return rate (returned orders are refunded and written off, so 1/(1-r) parcels
+     are shipped per kept sale; goods, ads and outbound fulfilment are paid on every
+     shipped parcel, while marketplace referral fees and payout fees apply to kept sales)
+  F  platform fee = fee * P + fee_fixed
+  R  returns drag = (G + ad_rate * P + fulfil) * r / (1 - r)
+  profit = N - F - payout_rate * N - (G + ad_rate * P + fulfil) / (1 - r)
+  margin = profit / N
 
 profit is linear in P, so the price that hits target margin m is closed form:
-  P* = G(1 + r) / (1/(1+vat) - fee - m/(1+vat))
+  denom = 1/(1+vat) - fee - payout_rate/(1+vat) - ad_rate/(1-r) - m/(1+vat)
+  P* = ((G + fulfil) / (1 - r) + fee_fixed) / denom
 """
 from __future__ import annotations
 
@@ -94,10 +99,15 @@ class Params:
     warnings: list[str] = field(default_factory=list)
 
     @property
+    def kept_pct(self) -> float:
+        """Costs that scale with list price P on kept sales only (marketplace fee + payout fee on revenue excl. VAT)."""
+        return self.fee + self.payout_rate / (1 + self.vat)
+
+    @property
     def pct(self) -> float:
-        """Costs that scale with the list price P, as a share of P: the platform fee and advertising on the gross
-        price, and the payout fee on the payout (approximated by revenue excl. VAT, a slight overstatement)."""
-        return self.fee + self.ad_rate + self.payout_rate / (1 + self.vat)
+        """Costs that scale with list price P at the mean return rate (kept fees + return-scaled ad spend)."""
+        r = self.ret_alpha / (self.ret_alpha + self.ret_beta)
+        return self.kept_pct + self.ad_rate / (1 - r)
 
     @property
     def per_order(self) -> float:
@@ -333,6 +343,11 @@ def build_params(x: Inputs) -> Params:
                 "US duty assumes the Section 301 list duty stacks with the 12.5% forced-labor duty and that this line is on that list; "
                 "both are from secondary sources. Confirm with a customs broker."
             )
+        warnings.append(
+            "US duty is estimated on factory COGS/FX (direct B2C entries are usually valued by CBP on retail transaction "
+            "price unless First Sale applies), and post-de-minimis customs entry / carrier brokerage fees per parcel "
+            "are not included unless entered as fulfilment_fee."
+        )
     return p
 
 
@@ -344,29 +359,50 @@ def _goods_cost(p: Params, fx):
     return base + (p.cogs_cny / fx) * p.duty_rate
 
 
-def _denom(p: Params) -> float:
-    d = 1 / (1 + p.vat) - p.pct - p.target / (1 + p.vat)
+def _mean_return(p: Params) -> float:
+    return p.ret_alpha / (p.ret_alpha + p.ret_beta)
+
+
+def _sample_fx(rng: np.random.Generator, fx_mean: float, fx_sd: float, paths: int) -> np.ndarray:
+    """Lognormal FX paths matching log-return volatility fx_horizon_sd (strictly positive)."""
+    return fx_mean * np.exp(fx_sd * rng.standard_normal(paths))
+
+
+def _sample_returns(rng: np.random.Generator, alpha: float, beta: float, paths: int) -> np.ndarray:
+    """Beta return-rate paths, safely handling degenerate return_rate=0 (alpha=0) and upper clipping."""
+    if alpha <= 0:
+        return np.zeros(paths)
+    if beta <= 0:
+        return np.full(paths, 1.0 - 1e-9)
+    return np.minimum(rng.beta(alpha, beta, paths), 1.0 - 1e-9)
+
+
+def _denom(p: Params, r: float | None = None, target: float | None = None) -> float:
+    ret = _mean_return(p) if r is None else r
+    m = p.target if target is None else target
+    d = 1 / (1 + p.vat) - p.kept_pct - p.ad_rate / (1 - ret) - m / (1 + p.vat)
     if d <= 0:
-        raise EngineError("Target margin is unreachable with these fee, advertising and VAT rates")
+        raise EngineError("Target margin is unreachable with these fee, advertising, return and VAT rates")
     return d
 
 
 def waterfall(p: Params) -> dict:
     fx = p.fx_mean
-    r = p.ret_alpha / (p.ret_alpha + p.ret_beta)
+    r = _mean_return(p)
     cogs = p.cogs_cny / fx
     freight = p.freight_cny / fx
     G = _goods_cost(p, fx)
     duty = G - cogs - freight
-    returns = r * G
-    price = (G * (1 + r) + p.per_order) / _denom(p)
+    price = ((G + p.fulfil) / (1 - r) + p.fee_fixed) / _denom(p, r)
     net = price / (1 + p.vat)
     vat = price - net
     fee = p.fee * price + p.fee_fixed
     ads = p.ad_rate * price
     payout = p.payout_rate * net
     fulfil = p.fulfil
-    margin = net - fee - ads - payout - fulfil - G - returns
+    # Returned parcels (r/(1-r) extra shipped per kept sale) write off goods, outbound fulfilment, and ads.
+    returns = (G + ads + fulfil) * r / (1 - r)
+    margin = net - fee - payout - (G + ads + fulfil) / (1 - r)
     steps = [
         ("cogs", "COGS", cogs),
         ("freight", "Freight", freight),
@@ -391,13 +427,16 @@ def waterfall(p: Params) -> dict:
 
 def simulate(p: Params, price: float, paths: int = 5000, seed: int = 20261108) -> dict:
     rng = np.random.default_rng(seed)
-    fx = p.fx_mean * (1 + p.fx_sd * rng.standard_normal(paths))
-    r = rng.beta(p.ret_alpha, p.ret_beta, paths)
+    fx = _sample_fx(rng, p.fx_mean, p.fx_sd, paths)
+    r = _sample_returns(rng, p.ret_alpha, p.ret_beta, paths)
+    inv = 1.0 / (1.0 - r)
     G = _goods_cost(p, fx)
     net = price / (1 + p.vat)
-    profit = net - p.pct * price - p.per_order - G * (1 + r)
+    profit = net - p.kept_pct * price - p.fee_fixed - (G + p.ad_rate * price + p.fulfil) * inv
     margins = profit / net
-    required = (G * (1 + r) + p.per_order) / _denom(p)
+    d_paths = 1 / (1 + p.vat) - p.kept_pct - p.ad_rate * inv - p.target / (1 + p.vat)
+    required = np.where(d_paths > 1e-9, ((G + p.fulfil) * inv + p.fee_fixed) / np.maximum(d_paths, 1e-9), np.inf)
+    q95 = float(np.quantile(required, 0.95))
     hist, edges = np.histogram(margins, bins=40)
     return {
         "paths": paths,
@@ -406,7 +445,7 @@ def simulate(p: Params, price: float, paths: int = 5000, seed: int = 20261108) -
         "p50_margin": round(float(np.quantile(margins, 0.5)), 4),
         "p_below_target": round(float(np.mean(margins < p.target)), 4),
         "p_loss": round(float(np.mean(profit < 0)), 4),
-        "floor_price_95": round(float(np.quantile(required, 0.95)), 2),
+        "floor_price_95": round(q95, 2) if math.isfinite(q95) else None,
         "histogram": {"counts": hist.tolist(), "edges": [round(float(e), 4) for e in edges]},
     }
 
@@ -414,17 +453,18 @@ def simulate(p: Params, price: float, paths: int = 5000, seed: int = 20261108) -
 def stress(p: Params, price: float) -> list[dict]:
     def margin(q: Params) -> float:
         net = price / (1 + q.vat)
-        r = q.ret_alpha / (q.ret_alpha + q.ret_beta)
+        r = _mean_return(q)
         G = _goods_cost(q, q.fx_mean)
-        return (net - q.pct * price - q.per_order - G * (1 + r)) / net
+        return (net - q.kept_pct * price - q.fee_fixed - (G + q.ad_rate * price + q.fulfil) / (1 - r)) / net
 
     from dataclasses import replace
 
-    base_ret = p.ret_alpha / (p.ret_alpha + p.ret_beta)
+    base_ret = _mean_return(p)
+    stress_ret = min(0.95, max(0.15, base_ret + 0.10))
     rows = [
         ("Base case", p),
         ("CNY +5% vs destination currency", replace(p, fx_mean=p.fx_mean * 0.95)),
-        (f"Return rate {max(0.15, base_ret + 0.10):.0%}", replace(p, ret_alpha=100 * max(0.15, base_ret + 0.10), ret_beta=100 * (1 - max(0.15, base_ret + 0.10)))),
+        (f"Return rate {stress_ret:.0%}", replace(p, ret_alpha=100 * stress_ret, ret_beta=100 * (1 - stress_ret))),
         ("Freight +30% (peak season)", replace(p, freight_cny=p.freight_cny * 1.3)),
     ]
     if p.fee_high is not None and p.fee_high > p.fee + 1e-9:
@@ -439,14 +479,18 @@ def stress(p: Params, price: float) -> list[dict]:
 
 
 def _check_flat_ceiling(p: Params, price: float) -> None:
-    """EU prices are given only under the flat EUR 3 regime. Above EUR 150 the conventional duty of
-    the exact tariff code applies instead, which is not loaded for every line, so abstain."""
-    if p.duty_mode == "eu_flat" and price > p.flat_threshold:
-        raise data.MissingRate(
-            f"The price would be about EUR {price:.0f}, above the EUR {p.flat_threshold:.0f} ceiling of the flat "
-            "EUR 3 duty. Above it the conventional duty of the exact tariff code applies, which Landed does not "
-            "price. Ask a customs broker for the duty of the exact code."
-        )
+    """EU prices are given only under the flat EUR 3 regime. Under IOSS / Council Reg (EU) 2026/382,
+    the EUR 150 ceiling is on the consignment's intrinsic value (excl. VAT). Above it, conventional
+    duty of the exact tariff code applies instead, which is not loaded for every line, so abstain."""
+    if p.duty_mode == "eu_flat":
+        intrinsic = price / (1 + p.vat)
+        if intrinsic > p.flat_threshold:
+            raise data.MissingRate(
+                f"The VAT-excluded value would be about EUR {intrinsic:.0f} (gross EUR {price:.0f}), above the "
+                f"EUR {p.flat_threshold:.0f} intrinsic-value ceiling of the flat EUR 3 duty. Above it the conventional "
+                "duty of the exact tariff code applies, which Landed does not price. Ask a customs broker for the duty "
+                "of the exact code."
+            )
 
 
 def landed_cost(x: Inputs) -> dict:
@@ -495,8 +539,9 @@ def landed_cost(x: Inputs) -> dict:
                                            "dims_cm": None}))
                 if q.duty_mode != "eu_flat":
                     break
-                pack = waterfall(q)["price"]
-                if pack > q.flat_threshold:
+                pack_wf = waterfall(q)
+                pack = pack_wf["price"]
+                if pack_wf["_price_exact"] / (1 + q.vat) > q.flat_threshold:
                     break
                 options.append({"units": n, "pack_price": pack, "price_per_unit": round(pack / n, 2),
                                 "saving_per_unit": round(wf["price"] - pack / n, 2)})
@@ -526,22 +571,22 @@ def landed_cost(x: Inputs) -> dict:
     return out
 
 
-def _mean_return(p: Params) -> float:
-    return p.ret_alpha / (p.ret_alpha + p.ret_beta)
-
-
 def _profit_at(p: Params, price: float) -> tuple[float, float]:
-    """Expected profit and margin per unit at a given list price (FX and returns at their means)."""
+    """Expected profit and margin per kept unit at a given list price (FX and returns at their means)."""
     net = price / (1 + p.vat)
-    profit = net - p.pct * price - p.per_order - _goods_cost(p, p.fx_mean) * (1 + _mean_return(p))
+    r = _mean_return(p)
+    profit = net - p.kept_pct * price - p.fee_fixed - (_goods_cost(p, p.fx_mean) + p.ad_rate * price + p.fulfil) / (1 - r)
     return profit, profit / net
 
 
 def _max_cogs(p: Params, price: float, margin: float) -> float | None:
     """Highest unit cost in CNY that still earns `margin` at list price `price`, everything else unchanged.
-    Inverts price = (G(1 + r) + per_order) / denom for G, then G for COGS. None if no cost is low enough."""
-    denom = 1 / (1 + p.vat) - p.pct - margin / (1 + p.vat)
-    G = (price * denom - p.per_order) / (1 + _mean_return(p))
+    Inverts price = ((G + fulfil)/(1 - r) + fee_fixed) / denom for G, then G for COGS. None if no cost is low enough."""
+    r = _mean_return(p)
+    denom = 1 / (1 + p.vat) - p.kept_pct - p.ad_rate / (1 - r) - margin / (1 + p.vat)
+    if denom <= 0:
+        return None
+    G = (price * denom - p.fee_fixed) * (1 - r) - p.fulfil
     if p.duty_mode == "eu_flat":
         cogs = (G - p.duty_flat) * p.fx_mean - p.freight_cny
     else:  # G = (cogs + freight) / fx + cogs / fx * duty
@@ -593,8 +638,8 @@ def compare_eu(x: Inputs, list_price: float | None = None) -> dict:
         row = {"market": c, "vat": q.vat, "fee": round(q.fee, 4),
                "platform_sold": not any("is not sold in" in w for w in q.warnings)}
         price = waterfall(q)["_price_exact"]
-        row["target_price"] = round(price, 2) if price <= q.flat_threshold else None
-        if list_price <= q.flat_threshold:
+        row["target_price"] = round(price, 2) if price / (1 + q.vat) <= q.flat_threshold else None
+        if list_price / (1 + q.vat) <= q.flat_threshold:
             profit, margin = _profit_at(q, list_price)
             row.update(profit_at_list=round(profit, 2), margin_at_list=round(margin, 4))
         else:
@@ -682,11 +727,13 @@ def sweep(x: Inputs, n: int = 61, lo: float = 0.9, hi: float = 1.15) -> dict:
     _check_flat_ceiling(p, base)
     prices = np.linspace(base * lo, base * hi, n)
     rng = np.random.default_rng(x.seed)
-    fx = p.fx_mean * (1 + p.fx_sd * rng.standard_normal(x.paths))
-    r = rng.beta(p.ret_alpha, p.ret_beta, x.paths)
-    cost = _goods_cost(p, fx) * (1 + r)                       # (paths,)
-    net = prices[:, None] / (1 + p.vat)                        # (n, 1)
-    profit = net - p.pct * prices[:, None] - p.per_order - cost[None, :]     # (n, paths)
+    fx = _sample_fx(rng, p.fx_mean, p.fx_sd, x.paths)
+    r = _sample_returns(rng, p.ret_alpha, p.ret_beta, x.paths)
+    inv = 1.0 / (1.0 - r)                                              # (paths,)
+    fixed_cost = (_goods_cost(p, fx) + p.fulfil) * inv + p.fee_fixed   # (paths,)
+    net = prices[:, None] / (1 + p.vat)                                # (n, 1)
+    pct_cost = (p.kept_pct + p.ad_rate * inv[None, :]) * prices[:, None]  # (n, paths)
+    profit = net - pct_cost - fixed_cost[None, :]                      # (n, paths)
     margins = profit / net
     return {
         "currency": p.currency,

@@ -94,18 +94,136 @@ def _in_placeholder(text: str, pos: int) -> bool:
     return opened != -1 and text.find("]", opened, pos) == -1
 
 
-def _strip_histograms(obj):
-    if isinstance(obj, dict):
-        obj = {k: v for k, v in obj.items() if k != "histogram"}
-        if isinstance(obj.get("monte_carlo"), dict):
-            obj = {**obj, "monte_carlo": {k: v for k, v in obj["monte_carlo"].items() if k != "histogram"}}
-    return obj
+# Fields in tool outputs that carry non-quantitative metadata (dates, URLs, directive citations,
+# RNG seeds, prior hyper-parameters, explanatory prose footnotes) and must NEVER whitelist numbers.
+_SKIP_KEYS = {
+    "histogram", "seed", "paths", "snapshot_date", "source_url", "id", "instruction",
+    "legal_refs", "caveat", "rule", "why_they_differ", "title", "reasoning", "status",
+    "note", "sources", "hs_code", "hs", "description", "known_attributes", "next_question",
+}
+# Prose keys whose explicit money / percentage tokens (e.g. "12.5%", "EUR 3", "EUR 150") are
+# legitimate tool facts, while bare numbers (directives like "2014/30/EU", dates like "12 Aug",
+# or "50 tonnes") are ignored so they cannot pollute the verified number pool.
+_PROSE_NUM_KEYS = {
+    "flag", "plain", "plain_zh", "warnings", "message", "error", "scenario",
+    "price_label", "us_range", "us_duty_note", "us_valuation_note", "biggest_risk",
+    "multipack", "multipack_zh", "all_countries_ranked", "best", "worst",
+    "reference_country", "assumptions_to_replace", "chargeable_weight",
+}
+_PP_RX = re.compile(r"(?<![\d.,])(\d+(?:\.\d+)?)\s*(?:percentage points?|points?|pp)\b", re.IGNORECASE)
+_SPEC_KEYS = {"weight_kg", "chargeable_weight_kg", "dims_cm"}
+
+
+def _nums_from_prose(text: str) -> list[float]:
+    """Only explicit money figures, percentages, and percentage-point deltas from tool prose."""
+    out: list[float] = []
+    for m in NUM.finditer(text):
+        raw = m.group("pre") or m.group("suf") or m.group("pct")
+        for r in _readings(raw):
+            out.append(abs(float(r)))
+    for m in _PP_RX.finditer(text):
+        out.append(abs(float(m.group(1))))
+    return out
+
+
+def _tool_numbers(obj) -> list[float]:
+    """Quantitative figures from tool results only — never dates, URLs, directive numbers, or footnotes."""
+    out: list[float] = []
+
+    def num(v) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    def walk(o, key: str | None = None) -> None:
+        if isinstance(o, dict):
+            # Provenance row: keep only its actual value (skip return_beta prior param 92 and metadata notes/dates)
+            if "key" in o and "value" in o and "snapshot_date" in o:
+                if o.get("key") != "return_beta" and num(o.get("value")):
+                    out.append(abs(float(o["value"])))
+                if o.get("key") == "eu_flat_duty_per_category":
+                    out.append(150.0)  # statutory EU IOSS / flat-duty intrinsic-value ceiling
+                return
+            for k, v in o.items():
+                if k in _SKIP_KEYS:
+                    continue
+                if k == "monte_carlo" and isinstance(v, dict):
+                    if v.get("floor_price_95") is not None:
+                        out.append(95.0)
+                    if v.get("p5_margin") is not None:
+                        out.append(5.0)
+                    walk(v, key=None)
+                    continue
+                if k == "us_scenarios" and isinstance(v, dict):
+                    for sk, sv in v.items():
+                        for d in re.findall(r"\d+(?:_\d+)?", sk):
+                            out.append(float(d.replace("_", ".")))
+                        if num(sv):
+                            out.append(abs(float(sv)))
+                    continue
+                if k == "stress" and isinstance(v, dict):
+                    # display.stress maps scenario label -> formatted percentage
+                    for sk, sv in v.items():
+                        out.extend(_nums_from_prose(sk))
+                        if isinstance(sv, str):
+                            out.extend(_nums_from_prose(sv))
+                    continue
+                if k in _PROSE_NUM_KEYS:
+                    walk(v, key=k)
+                else:
+                    walk(v, key=None)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v, key=key)
+        elif num(o):
+            out.append(abs(float(o)))
+        elif isinstance(o, str):
+            out.extend(_nums_from_prose(o))
+
+    walk(obj)
+    return out
+
+
+_UNIT_FAMILY = {
+    "kg": "mass", "g": "mass", "千克": "mass", "公斤": "mass", "克": "mass",
+    "cm": "length", "mm": "length",
+    "ml": "volume", "mL": "volume", "L": "volume", "毫升": "volume", "升": "volume",
+}
+
+
+def _tool_spec_numbers(tool_results: list) -> dict[str, list[float]]:
+    """Physical spec values computed by tools (e.g. volumetric chargeable weight, box dimensions),
+    keyed by unit family so a mass conversion (0.6 kg -> 600 g) never whitelists 600W."""
+    out: dict[str, list[float]] = {"mass": [], "length": []}
+
+    def num(v) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    def walk(o) -> None:
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k in _SPEC_KEYS:
+                    if num(v):
+                        val = abs(float(v))
+                        if k.endswith("_kg"):
+                            out["mass"].extend([val, val * 1000.0])
+                    elif isinstance(v, list):
+                        for item in v:
+                            if num(item):
+                                val = abs(float(item))
+                                out["length"].extend([val, val * 10.0])
+                elif k not in _SKIP_KEYS:
+                    walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    walk(tool_results)
+    return out
 
 
 def _raw_numbers(obj) -> list[float]:
-    obj = _strip_histograms(obj)
-    text = obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False)
-    return [float(m.group()) for m in re.finditer(r"-?\d+(?:\.\d+)?", text)]
+    if isinstance(obj, str):
+        return [abs(float(m.group())) for m in re.finditer(r"-?\d+(?:\.\d+)?", obj)]
+    return _tool_numbers(obj)
 
 
 def _decimals(raw: str) -> int:
@@ -227,7 +345,7 @@ def _labelled_values(sources: list) -> dict[str, dict[str, list[float]]]:
                 if isinstance(o.get("key"), str) and rx.search(o["key"]) and num(o.get("value")):
                     add_value(name, float(o["value"]))
             for k, v in o.items():
-                if k == "histogram":
+                if k in _SKIP_KEYS:
                     continue
                 for name, rx in _KEY_LABEL.items():
                     if rx.search(k):
@@ -250,18 +368,64 @@ def _labelled_values(sources: list) -> dict[str, dict[str, list[float]]]:
     return out
 
 
-def check(answer: str, tool_results: list, user_texts: list[str]) -> list[str]:
+def _unit_numbers(user_texts: list[str], tool_results: list) -> tuple[list[float], dict[str, list[float]]]:
+    """Numbers that may justify physical product specs (W, ml, mAh, g, kg, cm...).
+
+    Returns (raw_seller_numbers, converted_by_family). Unit conversions (0.6 kg <-> 600 g,
+    30 cm <-> 300 mm, 500 ml <-> 0.5 L) only apply within their own physical dimension so
+    0.6 kg never whitelists 600W. Compliance directives, dates, and footnotes are excluded.
+    """
+    by_family = _tool_spec_numbers(tool_results)
+    by_family.setdefault("volume", [])
+    raw_nums: list[float] = []
+    for text in user_texts:
+        for m in re.finditer(r"\d+(?:[.,]\d+)?", text):
+            for r in _readings(m.group()):
+                raw_nums.append(abs(float(r)))
+        for m in UNIT.finditer(text):
+            v = abs(float(m.group(1).replace(",", ".")))
+            u = m.group(2)
+            if u in ("kg", "千克", "公斤"):
+                by_family["mass"].extend([v, v * 1000.0])
+            elif u in ("g", "克"):
+                by_family["mass"].extend([v, v / 1000.0])
+            elif u == "cm":
+                by_family["length"].extend([v, v * 10.0])
+            elif u == "mm":
+                by_family["length"].extend([v, v / 10.0])
+            elif u in ("L", "升"):
+                by_family["volume"].extend([v, v * 1000.0])
+            elif u in ("ml", "mL", "毫升"):
+                by_family["volume"].extend([v, v / 1000.0])
+    return raw_nums, by_family
+
+
+def check(
+    answer: str,
+    tool_results: list,
+    user_texts: list[str],
+    *,
+    prior_assistant_texts: list[str] | None = None,
+) -> list[str]:
     values: list[float] = []
-    for src in [*tool_results, *user_texts]:
-        values.extend(abs(v) for v in _raw_numbers(src))  # written figures carry no sign: "−7.1%" is read as 7.1
-    as_pct = values + [v * 100 for v in values]  # ratios (0.25) may be written as 25%
+    for src in tool_results:
+        values.extend(_tool_numbers(src))
+    for text in user_texts:
+        values.extend(_raw_numbers(text))
+    # Prior assistant messages are only consulted for plain numeric follow-ups when NO tool ran this turn,
+    # and NEVER for product specs (UNIT) or certification/property claims (CLAIMS).
+    num_values = list(values)
+    if not tool_results and prior_assistant_texts:
+        for text in prior_assistant_texts:
+            num_values.extend(_nums_from_prose(text))
+    as_pct = num_values + [v * 100 for v in num_values]  # ratios (0.25) may be written as 25%
     labelled = _labelled_values([*tool_results, *user_texts])
 
     unverified = []
     for m in NUM.finditer(answer):
         is_pct = m.group("pct") is not None
         raw = m.group("pre") or m.group("suf") or m.group("pct")
-        if not _matches(raw, as_pct if is_pct else values):
+        if not _matches(raw, as_pct if is_pct else num_values):
             unverified.append(m.group(0).strip())
             continue
         name = _label_of(answer, m.start(), m.end())
@@ -270,11 +434,14 @@ def check(answer: str, tool_results: list, user_texts: list[str]) -> list[str]:
             if not _matches(raw, labelled[name]["pct" if is_pct else "money"]):
                 unverified.append(m.group(0).strip())
 
+    raw_spec, fam_spec = _unit_numbers(user_texts, tool_results)
     for m in UNIT.finditer(answer):
         raw = m.group(1).replace(",", ".")
         d = min(_decimals(raw), 2)
         v = round(float(raw), d)
-        if not any(abs(round(a, d) - v) < 1e-9 for a in values):
+        fam = _UNIT_FAMILY.get(m.group(2))
+        pool = raw_spec + (fam_spec.get(fam, []) if fam else [])
+        if not any(abs(round(a, d) - v) < 1e-9 for a in pool):
             unverified.append(m.group(0).strip())
 
     sourced_text = "\n".join(

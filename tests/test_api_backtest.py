@@ -58,7 +58,7 @@ def test_platforms_differ_by_country():
 @pytest.mark.parametrize("body", [
     {"item_categories": 0}, {"item_categories": -2}, {"item_categories": 10_000},
     {"fee_rate": -0.1}, {"fee_rate": 1.0}, {"fee_rate": 5},
-    {"return_rate": -0.2}, {"return_rate": 1.0}, {"return_rate": 3},
+    {"return_rate": -0.2}, {"return_rate": 0.0}, {"return_rate": 1.0}, {"return_rate": 3},
     {"fx": 0}, {"fx": -7}, {"freight_cny_per_kg": -10},
     {"cogs_cny": 0}, {"cogs_cny": -1}, {"cogs_cny": 1e308}, {"weight_kg": 1e308},
     {"target_margin": 1.5}, {"target_margin": -0.1}, {"market": "XX"}, {"market": ""},

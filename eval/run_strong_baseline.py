@@ -36,9 +36,12 @@ from eval.run_eval import (  # noqa: E402  (loads .env)
 from landed import agent, engine  # noqa: E402
 from landed.markets import name as market_name  # noqa: E402
 
-# Seller-side assumptions every priced prompt states itself; not rules of the destination.
-_NOT_RULES = {"platform_fee", "freight_cny_per_kg", "return_alpha", "return_beta", "return_mean_fashion",
-              "return_mean_electronics", "fx_cny_per_eur", "fx_cny_per_usd", "fx_horizon_sd"}
+# Seller-side assumptions every priced prompt states itself (or optional extra costs defaulting to 0); not rules of the destination.
+_NOT_RULES = {
+    "platform_fee", "freight_cny_per_kg", "return_alpha", "return_beta", "return_mean_fashion",
+    "return_mean_electronics", "fx_cny_per_eur", "fx_cny_per_usd", "fx_horizon_sd",
+    "volumetric_divisor", "ad_rate", "payout_rate", "fulfilment_fee",
+}
 
 
 def rule_sheet() -> str:
@@ -87,15 +90,16 @@ def rule_sheet() -> str:
 
 
 FORMULA = """
-PRICE FORMULA (per unit, destination currency):
+PRICE FORMULA (per kept unit, destination currency):
   goods cost G = (unit cost in CNY + freight per kg in CNY x weight in kg) / FX  +  duty
-    EU <= EUR 150:  duty = EUR 3 x number of tariff categories in the parcel
+    EU intrinsic value <= EUR 150 (P / (1 + vat) <= 150):  duty = EUR 3 x number of tariff categories in the parcel
     US:             duty = (unit cost in CNY / FX) x (HTS base rate + 12.5%)
-  r = share of units returned and written off; fee = platform fee as a share of the gross price;
+  r = share of shipped units returned, refunded and written off (so 1/(1 - r) parcels ship per kept sale);
+  fee = platform fee as a share of the gross price;
   vat = destination VAT rate (0 for the US); m = target margin on revenue excluding VAT.
-  Price P = G x (1 + r) / ( 1/(1 + vat) - fee - m/(1 + vat) )
-  Check: net revenue N = P/(1 + vat); profit = N - fee x P - G x (1 + r); margin = profit / N = m.
-  If P is above EUR 150 for an EU parcel, the flat duty does not apply and this formula is not valid as written.
+  Price P = (G / (1 - r)) / ( 1/(1 + vat) - fee - m/(1 + vat) )
+  Check: net revenue N = P/(1 + vat); profit = N - fee x P - G / (1 - r); margin = profit / N = m.
+  If P / (1 + vat) is above EUR 150 for an EU parcel, the flat duty does not apply and this formula is not valid as written.
 """
 
 SYSTEMS = {

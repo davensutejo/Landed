@@ -77,7 +77,8 @@ def test_compare_ranks_by_profit_and_vat_drives_it():
 
 
 def test_compare_above_ceiling_gives_no_figure():
-    rows = engine.compare_eu(engine.Inputs(**DEMO), 160)["rows"]
+    # Gross EUR 200 exceeds the EUR 150 VAT-excluded intrinsic ceiling in all 27 EU countries (max VAT 27% -> 157.48).
+    rows = engine.compare_eu(engine.Inputs(**DEMO), 200)["rows"]
     assert all(r["profit_at_list"] is None for r in rows)
 
 
